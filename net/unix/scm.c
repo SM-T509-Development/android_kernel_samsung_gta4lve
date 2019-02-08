@@ -57,7 +57,7 @@ void unix_inflight(struct user_struct *user, struct file *fp)
 		} else {
 			BUG_ON(list_empty(&u->link));
 		}
-        u->inflight++;
+		u->inflight++;
 		unix_tot_inflight++;
 	}
 	user->unix_inflight++;
