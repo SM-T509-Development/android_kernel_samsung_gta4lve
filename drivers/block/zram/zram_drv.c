@@ -56,6 +56,16 @@
 
 #define NON_LRU_SWAPPINESS 99
 
+static inline bool zram_page_lru_eligible(struct page *page)
+{
+#ifdef CONFIG_MEMCG
+	return !page->mem_cgroup ||
+	       page->mem_cgroup->swappiness != NON_LRU_SWAPPINESS;
+#else
+	return true;
+#endif
+}
+
 static DEFINE_IDR(zram_index_idr);
 /* idr index must be protected */
 static DEFINE_MUTEX(zram_index_mutex);
@@ -2306,8 +2316,8 @@ static ssize_t mm_stat_show(struct device *dev,
 			zram->limit_pages << PAGE_SHIFT,
 			max_used << PAGE_SHIFT,
 			(u64)atomic64_read(&zram->stats.same_pages),
-	                atomic_long_read(&pool_stats.pages_compacted),
-                        (u64)atomic64_read(&zram->stats.huge_pages));
+			pool_stats.pages_compacted,
+			(u64)atomic64_read(&zram->stats.huge_pages));
 	up_read(&zram->init_lock);
 
 	return ret;
@@ -2765,8 +2775,7 @@ out:
 		zram_set_handle(zram, index, handle);
 		zram_set_obj_size(zram, index, comp_len);
 #ifdef CONFIG_ZRAM_LRU_WRITEBACK
-		if (!page->mem_cgroup ||
-		    page->mem_cgroup->swappiness != NON_LRU_SWAPPINESS) {
+		if (zram_page_lru_eligible(page)) {
 			spin_lock_irqsave(&zram->list_lock, irq_flags);
 			list_add_tail(&zram->table[index].lru_list, &zram->list);
 			spin_unlock_irqrestore(&zram->list_lock, irq_flags);

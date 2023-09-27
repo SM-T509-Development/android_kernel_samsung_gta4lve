@@ -6,6 +6,7 @@
 #define pr_fmt(fmt) "simple_lmk: " fmt
 
 #include <linux/freezer.h>
+#include <linux/kernel.h>
 #include <linux/kthread.h>
 #include <linux/mm.h>
 #include <linux/mmu_notifier.h>
@@ -20,11 +21,18 @@
 /* The minimum number of pages to free per reclaim */
 #define MIN_FREE_PAGES (CONFIG_ANDROID_SIMPLE_LMK_MINFREE * SZ_1M / PAGE_SIZE)
 
+/* Start reclaim when used memory reaches this number of pages */
+#define MAX_USED_PAGES ((unsigned long)CONFIG_ANDROID_SIMPLE_LMK_MAX_USED * \
+			(SZ_1M / PAGE_SIZE))
+
 /* Kill up to this many victims per reclaim */
 #define MAX_VICTIMS 1024
 
 /* Timeout in jiffies for each reclaim */
 #define RECLAIM_EXPIRES msecs_to_jiffies(CONFIG_ANDROID_SIMPLE_LMK_TIMEOUT_MSEC)
+
+/* Check memory usage at least once per second */
+#define MEMORY_POLL_INTERVAL msecs_to_jiffies(1000)
 
 struct victim_info {
 	struct task_struct *tsk;
@@ -71,10 +79,9 @@ static unsigned long get_total_mm_pages(struct mm_struct *mm)
 	return pages;
 }
 
-static unsigned long find_victims(int *vindex)
+static void find_victims(int *vindex)
 {
 	short i, min_adj = SHRT_MAX, max_adj = 0;
-	unsigned long pages_found = 0;
 	struct task_struct *tsk;
 
 	rcu_read_lock();
@@ -92,7 +99,7 @@ static unsigned long find_victims(int *vindex)
 		 */
 		sig = tsk->signal;
 		adj = READ_ONCE(sig->oom_score_adj);
-		if (adj < 0 ||
+		if (adj < CONFIG_ANDROID_SIMPLE_LMK_MIN_ADJ ||
 		    sig->flags & (SIGNAL_GROUP_EXIT | SIGNAL_GROUP_COREDUMP) ||
 		    (thread_group_empty(tsk) && tsk->flags & PF_EXITING))
 			continue;
@@ -127,14 +134,16 @@ static unsigned long find_victims(int *vindex)
 			vtsk = find_lock_task_mm(tsk);
 			if (!vtsk)
 				continue;
+			if (test_bit(MMF_OOM_VICTIM, &vtsk->mm->flags) ||
+			    test_bit(MMF_OOM_SKIP, &vtsk->mm->flags)) {
+				task_unlock(vtsk);
+				continue;
+			}
 
 			/* Store this potential victim away for later */
 			victims[*vindex].tsk = vtsk;
 			victims[*vindex].mm = vtsk->mm;
 			victims[*vindex].size = get_total_mm_pages(vtsk->mm);
-
-			/* Count the number of pages that have been found */
-			pages_found += victims[*vindex].size;
 
 			/* Make sure there's space left in the victim array */
 			if (++*vindex == MAX_VICTIMS)
@@ -152,43 +161,13 @@ static unsigned long find_victims(int *vindex)
 		sort(&victims[old_vindex], *vindex - old_vindex,
 		     sizeof(*victims), victim_cmp, victim_swap);
 
-		/* Stop when we are out of space or have enough pages found */
-		if (*vindex == MAX_VICTIMS || pages_found >= MIN_FREE_PAGES) {
-			/* Zero out any remaining buckets we didn't touch */
-			if (i > min_adj)
-				memset(&task_bucket[min_adj], 0,
-				       (i - min_adj) * sizeof(*task_bucket));
-			break;
-		}
+		/* Use only the highest nonempty adj bucket for this reclaim */
+		if (i > min_adj)
+			memset(&task_bucket[min_adj], 0,
+			       (i - min_adj) * sizeof(*task_bucket));
+		break;
 	}
 	rcu_read_unlock();
-
-	return pages_found;
-}
-
-static int process_victims(int vlen)
-{
-	unsigned long pages_found = 0;
-	int i, nr_to_kill = 0;
-
-	/*
-	 * Calculate the number of tasks that need to be killed and quickly
-	 * release the references to those that'll live.
-	 */
-	for (i = 0; i < vlen; i++) {
-		struct victim_info *victim = &victims[i];
-		struct task_struct *vtsk = victim->tsk;
-
-		/* The victim's mm lock is taken in find_victims; release it */
-		if (pages_found >= MIN_FREE_PAGES) {
-			task_unlock(vtsk);
-		} else {
-			pages_found += victim->size;
-			nr_to_kill++;
-		}
-	}
-
-	return nr_to_kill;
 }
 
 static void set_task_rt_prio(struct task_struct *tsk, int priority)
@@ -200,10 +179,9 @@ static void set_task_rt_prio(struct task_struct *tsk, int priority)
 	sched_setscheduler_nocheck(tsk, SCHED_RR, &rt_prio);
 }
 
-static void scan_and_kill(void)
+static bool scan_and_kill(void)
 {
-	int i, nr_to_kill, nr_found = 0;
-	unsigned long pages_found;
+	int i, nr_to_kill = 1, nr_found = 0;
 
 	/*
 	 * Reset nr_victims so the reaper thread and simple_lmk_mm_freed() are
@@ -213,33 +191,16 @@ static void scan_and_kill(void)
 	nr_victims = 0;
 	write_unlock(&mm_free_lock);
 
-	/* Populate the victims array with tasks sorted by adj and then size */
-	pages_found = find_victims(&nr_found);
+	/* Populate victims from the highest adj, sorted by descending size */
+	find_victims(&nr_found);
 	if (unlikely(!nr_found)) {
 		pr_err_ratelimited("No processes available to kill!\n");
-		return;
+		return false;
 	}
 
-	/* Minimize the number of victims if we found more pages than needed */
-	if (pages_found > MIN_FREE_PAGES) {
-		/* First round of processing to weed out unneeded victims */
-		nr_to_kill = process_victims(nr_found);
-
-		/*
-		 * Try to kill as few of the chosen victims as possible by
-		 * sorting the chosen victims by size, which means larger
-		 * victims that have a lower adj can be killed in place of
-		 * smaller victims with a high adj.
-		 */
-		sort(victims, nr_to_kill, sizeof(*victims), victim_cmp,
-		     victim_swap);
-
-		/* Second round of processing to finally select the victims */
-		nr_to_kill = process_victims(nr_to_kill);
-	} else {
-		/* Too few pages found, so all the victims need to be killed */
-		nr_to_kill = nr_found;
-	}
+	/* Kill one victim, then measure available memory before killing more */
+	for (i = 1; i < nr_found; i++)
+		task_unlock(victims[i].tsk);
 
 	/*
 	 * Store the final number of victims for simple_lmk_mm_freed() and the
@@ -319,18 +280,64 @@ static void scan_and_kill(void)
 	reclaim_active = false;
 	nr_killed = (atomic_t)ATOMIC_INIT(0);
 	write_unlock(&mm_free_lock);
+
+	return true;
+}
+
+static unsigned long available_memory_pages(void)
+{
+	long available = si_mem_available();
+
+	return available > 0 ? available : 0;
+}
+
+static unsigned long used_memory_pages(void)
+{
+	struct sysinfo info;
+	unsigned long available = available_memory_pages();
+
+	si_meminfo(&info);
+	return info.totalram > available ? info.totalram - available : 0;
+}
+
+static void reclaim_usage_target(void)
+{
+	struct sysinfo info;
+	unsigned long available = available_memory_pages();
+	unsigned long target_available;
+
+	si_meminfo(&info);
+	target_available = min(available + MIN_FREE_PAGES, info.totalram);
+	while (available < target_available) {
+		if (!scan_and_kill())
+			break;
+		available = available_memory_pages();
+	}
 }
 
 static int simple_lmk_reclaim_thread(void *data)
 {
+	bool usage_reclaim_armed = true;
+
 	/* Use maximum RT priority */
 	set_task_rt_prio(current, MAX_RT_PRIO - 1);
 	set_freezable();
 
 	while (1) {
-		wait_event_freezable(oom_waitq, atomic_read(&needs_reclaim));
-		scan_and_kill();
+		wait_event_freezable_timeout(oom_waitq,
+					     atomic_read(&needs_reclaim),
+					     MEMORY_POLL_INTERVAL);
 		atomic_set(&needs_reclaim, 0);
+
+		if (used_memory_pages() < MAX_USED_PAGES) {
+			usage_reclaim_armed = true;
+			continue;
+		}
+		if (!usage_reclaim_armed)
+			continue;
+
+		usage_reclaim_armed = false;
+		reclaim_usage_target();
 	}
 
 	return 0;
@@ -464,7 +471,7 @@ void simple_lmk_mm_freed(struct mm_struct *mm)
 static int simple_lmk_vmpressure_cb(struct notifier_block *nb,
 				    unsigned long pressure, void *data)
 {
-	if (pressure == 100) {
+	if (pressure == 100 && used_memory_pages() >= MAX_USED_PAGES) {
 		atomic_set(&needs_reclaim, 1);
 		smp_mb__after_atomic();
 		if (waitqueue_active(&oom_waitq))

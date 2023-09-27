@@ -61,9 +61,9 @@ config ANDROID_SIMPLE_LMK
 	  This is a complete low memory killer solution for Android that is
 	  small and simple. Processes are killed according to the priorities
 	  that Android gives them, so that the least important processes are
-	  always killed first. Processes are killed until memory deficits are
-	  satisfied, as observed from direct reclaim and kswapd reclaim
-	  struggling to free up pages, via VM pressure notifications.
+	  always killed first. Memory usage is sampled periodically and on VM
+	  pressure notifications. When the configured used-RAM threshold is
+	  reached, processes are killed until the reclaim target is satisfied.
 
 if ANDROID_SIMPLE_LMK
 
@@ -73,6 +73,16 @@ config ANDROID_SIMPLE_LMK_MINFREE
 	default 128
 	help
 	  Simple LMK will try to free at least this much memory per reclaim.
+
+config ANDROID_SIMPLE_LMK_MAX_USED
+	int "Used RAM threshold in MiB"
+	range 128 65536
+	default 2200
+	help
+	  Simple LMK starts reclaim when used RAM reaches this threshold. Used
+	  RAM is total RAM minus memory available for new applications. After
+	  crossing the threshold, one eligible process is killed at a time until
+	  available memory has increased by ANDROID_SIMPLE_LMK_MINFREE MiB.
 
 config ANDROID_SIMPLE_LMK_TIMEOUT_MSEC
 	int "Reclaim timeout in milliseconds"
@@ -84,6 +94,17 @@ config ANDROID_SIMPLE_LMK_TIMEOUT_MSEC
 	  which can block Simple LMK from killing more processes in time when
 	  needed. After the specified timeout elapses, Simple LMK will stop
 	  waiting and make itself available to kill more processes.
+
+config ANDROID_SIMPLE_LMK_MIN_ADJ
+	int "Minimum oom_score_adj eligible for killing"
+	range 0 999
+	default 250
+	help
+	  Only processes with an oom_score_adj greater than or equal to this
+	  value can be killed by Simple LMK. Processes below it, such as the
+	  launcher, the input method, VPN services and visible or perceptible
+	  apps, are left alone. Android must assign protected services an
+	  oom_score_adj below this value.
 
 endif
 
