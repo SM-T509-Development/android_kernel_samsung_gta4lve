@@ -946,6 +946,7 @@ static const struct block_device_operations mmc_bdops = {
 static int mmc_blk_part_switch_pre(struct mmc_card *card,
 				   unsigned int part_type)
 {
+	const unsigned int mask = EXT_CSD_PART_CONFIG_ACC_RPMB;
 	int ret = 0;
 
 #if defined(CONFIG_EMMC_SOFTWARE_CQ_SUPPORT)
@@ -960,10 +961,10 @@ static int mmc_blk_part_switch_pre(struct mmc_card *card,
 		if (ret)
 			return ret;
 	}
-	if (part_type == EXT_CSD_PART_CONFIG_ACC_RPMB)
+	if ((part_type & mask) == mask)
 		mmc_retune_pause(card->host);
 #else
-	if (part_type == EXT_CSD_PART_CONFIG_ACC_RPMB) {
+	if ((part_type & mask) == mask) {
 		if (card->ext_csd.cmdq_en) {
 			ret = mmc_cmdq_disable(card);
 			if (ret)
@@ -978,10 +979,11 @@ static int mmc_blk_part_switch_pre(struct mmc_card *card,
 static int mmc_blk_part_switch_post(struct mmc_card *card,
 				    unsigned int part_type)
 {
+	const unsigned int mask = EXT_CSD_PART_CONFIG_ACC_RPMB;
 	int ret = 0;
 
 #if defined(CONFIG_EMMC_SOFTWARE_CQ_SUPPORT)
-	if (part_type == EXT_CSD_PART_CONFIG_ACC_RPMB)
+	if ((part_type & mask) == mask)
 		mmc_retune_unpause(card->host);
 
 	/* enable cmdq
@@ -994,7 +996,7 @@ static int mmc_blk_part_switch_post(struct mmc_card *card,
 	}
 #else
 
-	if (part_type == EXT_CSD_PART_CONFIG_ACC_RPMB) {
+	if ((part_type & mask) == mask) {
 		mmc_retune_unpause(card->host);
 		if (card->reenable_cmdq && !card->ext_csd.cmdq_en)
 			ret = mmc_cmdq_enable(card);
@@ -3739,4 +3741,3 @@ module_exit(mmc_blk_exit);
 
 MODULE_LICENSE("GPL");
 MODULE_DESCRIPTION("Multimedia Card (MMC) block device driver");
-
