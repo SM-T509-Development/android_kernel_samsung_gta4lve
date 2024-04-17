@@ -193,3 +193,4 @@ void tcpm_tcpc_reset(struct tcpm_port *port);
 void tcpm_shutdown(struct tcpm_port *port);
 
 #endif /* __LINUX_USB_TCPM_H */
+
