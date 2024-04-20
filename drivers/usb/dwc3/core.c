@@ -409,8 +409,16 @@ static void dwc3_free_event_buffers(struct dwc3 *dwc)
 static int dwc3_alloc_event_buffers(struct dwc3 *dwc, unsigned length)
 {
 	struct dwc3_event_buffer *evt;
+	unsigned int hw_mode;
 	int num;
 	int i;
+
+	hw_mode = DWC3_GHWPARAMS0_MODE(dwc->hwparams.hwparams0);
+	if (hw_mode == DWC3_GHWPARAMS0_MODE_HOST) {
+		dwc->ev_buf = NULL;
+		dwc->num_ev_bufs_ex = 0;
+		return 0;
+	}
 
 	num = DWC3_NUM_INT(dwc->hwparams.hwparams1);
 	dwc->num_ev_bufs_ex = num - 1;
@@ -447,6 +455,9 @@ static int dwc3_event_buffers_setup(struct dwc3 *dwc)
 	struct dwc3_event_buffer	*evt;
 	int n;
 
+	if (!dwc->ev_buf)
+		return 0;
+
 	for (n = 0; n <= dwc->num_ev_bufs_ex; n++) {
 		if (n == 0) {
 			evt = dwc->ev_buf;
@@ -474,6 +485,9 @@ static void dwc3_event_buffers_cleanup(struct dwc3 *dwc)
 {
 	struct dwc3_event_buffer	*evt;
 	int n;
+
+	if (!dwc->ev_buf)
+		return;
 
 	for (n = 0; n <= dwc->num_ev_bufs_ex; n++) {
 		if (n == 0)
@@ -1783,3 +1797,4 @@ MODULE_ALIAS("platform:dwc3");
 MODULE_AUTHOR("Felipe Balbi <balbi@ti.com>");
 MODULE_LICENSE("GPL v2");
 MODULE_DESCRIPTION("DesignWare USB3 DRD Controller Driver");
+
