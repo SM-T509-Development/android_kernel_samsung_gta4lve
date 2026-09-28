@@ -27,16 +27,23 @@ ZIP_NAME="BakaSU_SUSFS_${BUILD_TIME}.zip"
 rm -rf auto_patch_ko/patched_ko_files auto_patch_ko/layout_fine.txt auto_patch_ko/layout_error.txt auto_patch_ko/vmlinux_error
 cp out/vmlinux auto_patch_ko/vmlinux_error
 cd auto_patch_ko
+
 STRUCTS=task_struct,cred,net_device,netdev_rx_queue,sk_buff,wireless_dev
 pahole -C $STRUCTS vmlinux_fine  > layout_fine.txt
 pahole -C $STRUCTS vmlinux_error > layout_error.txt
 
-# informational only: --check exits non-zero when structs differ, --all below patches them
+# 1) ABI guard: stop the build when a struct the stock modules use changed in a way auto_patch cannot repair
+python3 abi_guard.py layout_fine.txt layout_error.txt \
+  --strict sk_buff,net_device,netdev_rx_queue \
+  --info task_struct,cred \
+  || { echo "ABI BREAK: fix the config, don't flash"; exit 1; }
+
+# 2) informational only: --check exits non-zero when structs differ, --all below patches them
 python3 auto_patch_limited_dump.py --check --stock-layout layout_fine.txt --new-layout layout_error.txt || true
 
-# guard: every symbol the stock modules need must exist in the new kernel (or in another module)
-llvm-nm vmlinux_error | awk 'NF==3{print $3}' > ksyms.txt
-llvm-nm --defined-only clean_ko_files/*.ko | awk 'NF==3{print $3}' >> ksyms.txt
+# 3) symbol guard: every symbol the stock modules need must be EXPORTED by the new kernel (or by another module)
+llvm-nm vmlinux_error | awk 'NF==3{print $3}' | sed -n 's/^__ksymtab_//p' > ksyms.txt
+llvm-nm --defined-only clean_ko_files/*.ko | awk 'NF==3{print $3}' | sed -n 's/^__ksymtab_//p' >> ksyms.txt
 for f in clean_ko_files/*.ko; do llvm-nm -u "$f" | awk '$1=="U"{print $2}'; done | sort -u > need.txt
 MISSING=$(comm -13 <(sort -u ksyms.txt) need.txt)
 if [ -n "$MISSING" ]; then
@@ -45,6 +52,7 @@ if [ -n "$MISSING" ]; then
   exit 1
 fi
 
+# 4) patch the modules
 python3 auto_patch_limited_dump.py --all --stock-layout layout_fine.txt --new-layout layout_error.txt || { echo "PATCH FAILED"; exit 1; }
 ls patched_ko_files/*.ko >/dev/null 2>&1 || { echo "NO PATCHED MODULES"; exit 1; }
 cd ..
@@ -60,3 +68,4 @@ zip -r -9 "$ZIP_NAME" Image META-INF anykernel.sh modules tools
 cd ..
 mv "AnyKernel3/$ZIP_NAME" .
 ls -lsha "$ZIP_NAME"
+
