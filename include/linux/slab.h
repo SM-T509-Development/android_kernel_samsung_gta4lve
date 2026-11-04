@@ -537,10 +537,10 @@ static __always_inline int kmalloc_size(int n)
 	if (n > 2)
 		return 1 << n;
 
-	if (n == 1 && KMALLOC_MIN_SIZE <= 32)
+	if ((n == 1) & (KMALLOC_MIN_SIZE <= 32))
 		return 96;
 
-	if (n == 2 && KMALLOC_MIN_SIZE <= 64)
+	if ((n == 2) & (KMALLOC_MIN_SIZE <= 64))
 		return 192;
 #endif
 	return 0;

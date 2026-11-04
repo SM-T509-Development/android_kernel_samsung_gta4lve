@@ -188,3 +188,4 @@ obj-$(CONFIG_TRUSTY)      	+= trusty/
 obj-$(CONFIG_GNSS)		+= gnss/
 obj-$(CONFIG_GUARDIANM_SEC)       += guardianm/
 obj-y   += samsung/
+

@@ -337,8 +337,7 @@ static inline int __must_check kstrtoul(const char *s, unsigned int base, unsign
 	 * We want to shortcut function call, but
 	 * __builtin_types_compatible_p(unsigned long, unsigned long long) = 0.
 	 */
-	if (sizeof(unsigned long) == sizeof(unsigned long long) &&
-	    __alignof__(unsigned long) == __alignof__(unsigned long long))
+	if (sizeof(unsigned long) == sizeof(unsigned long long))
 		return kstrtoull(s, base, (unsigned long long *)res);
 	else
 		return _kstrtoul(s, base, res);
@@ -366,8 +365,7 @@ static inline int __must_check kstrtol(const char *s, unsigned int base, long *r
 	 * We want to shortcut function call, but
 	 * __builtin_types_compatible_p(long, long long) = 0.
 	 */
-	if (sizeof(long) == sizeof(long long) &&
-	    __alignof__(long) == __alignof__(long long))
+	if (sizeof(long) == sizeof(long long))
 		return kstrtoll(s, base, (long long *)res);
 	else
 		return _kstrtol(s, base, res);
