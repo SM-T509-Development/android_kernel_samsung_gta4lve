@@ -1924,7 +1924,7 @@ static const struct attribute_group musb_attr_group = {
  * Only called from musb_irq_work. If this ever needs to get called
  * elsewhere, proper locking must be implemented for musb->session.
  */
-static void musb_pm_runtime_check_session(struct musb *musb)
+static void __maybe_unused musb_pm_runtime_check_session(struct musb *musb)
 {
 	u8 devctl, s;
 	int error;

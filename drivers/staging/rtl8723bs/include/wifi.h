@@ -20,7 +20,9 @@
 /* error	"BIT define occurred earlier elsewhere!\n" */
 #undef BIT
 #endif
+#ifndef BIT
 #define BIT(x)	(1 << (x))
+#endif
 
 
 #define WLAN_ETHHDR_LEN		14

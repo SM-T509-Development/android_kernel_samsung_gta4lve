@@ -432,12 +432,6 @@ static int __check_block_validity(struct inode *inode, const char *func,
                                  map->m_pblk, map->m_len);
                 return -EFSCORRUPTED;
         }
-		ext4_error_inode(inode, func, line, map->m_pblk,
-				 "lblock %lu mapped to illegal pblock %llu "
-				 "(length %d)", (unsigned long) map->m_lblk,
-				 map->m_pblk, map->m_len);
-		return -EFSCORRUPTED;
-	}
 	return 0;
 }
 
