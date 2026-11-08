@@ -19,15 +19,31 @@ make -C $(pwd) O=$(pwd)/out BSP_BUILD_DT_OVERLAY=y CC=clang LD=ld.lld ARCH=arm64
 
 # auto zip flashable file for boot Image and ko files
 BUILD_TIME=$(date +%Y%m%d_%H%M%S)
-ZIP_NAME="BakaSU_SUSFS.zip"
+ZIP_NAME="BakaSU_SUSFS_${BUILD_TIME}.zip"
 
+rm -rf auto_patch_ko/patched_ko_files auto_patch_ko/layout_fine.txt auto_patch_ko/layout_error.txt auto_patch_ko/vmlinux_error
 cp out/vmlinux auto_patch_ko/vmlinux_error
 cd auto_patch_ko
-rm -rf patched_ko_files
 STRUCTS=task_struct,cred,net_device,netdev_rx_queue,sk_buff,wireless_dev
 pahole -C $STRUCTS vmlinux_fine  > layout_fine.txt
 pahole -C $STRUCTS vmlinux_error > layout_error.txt
-python3 auto_patch_limited_dump.py --all --stock-layout layout_fine.txt --new-layout layout_error.txt
+
+# informational only: --check exits non-zero when structs differ, --all below patches them
+python3 auto_patch_limited_dump.py --check --stock-layout layout_fine.txt --new-layout layout_error.txt || true
+
+# guard: every symbol the stock modules need must exist in the new kernel (or in another module)
+llvm-nm vmlinux_error | awk 'NF==3{print $3}' > ksyms.txt
+llvm-nm --defined-only clean_ko_files/*.ko | awk 'NF==3{print $3}' >> ksyms.txt
+for f in clean_ko_files/*.ko; do llvm-nm -u "$f" | awk '$1=="U"{print $2}'; done | sort -u > need.txt
+MISSING=$(comm -13 <(sort -u ksyms.txt) need.txt)
+if [ -n "$MISSING" ]; then
+  echo "MISSING SYMBOLS (a config you changed removed them):"
+  echo "$MISSING"
+  exit 1
+fi
+
+python3 auto_patch_limited_dump.py --all --stock-layout layout_fine.txt --new-layout layout_error.txt || { echo "PATCH FAILED"; exit 1; }
+ls patched_ko_files/*.ko >/dev/null 2>&1 || { echo "NO PATCHED MODULES"; exit 1; }
 cd ..
 
 cp out/arch/arm64/boot/Image AnyKernel3/Image
@@ -36,7 +52,8 @@ rm -f AnyKernel3/modules/socko/*.ko
 cp auto_patch_ko/patched_ko_files/*.ko AnyKernel3/modules/socko/
 
 cd AnyKernel3
-zip -r -9 BakaSU_SUSFS.zip Image  META-INF  anykernel.sh  modules  tools
+rm -f ./*.zip
+zip -r -9 "$ZIP_NAME" Image META-INF anykernel.sh modules tools
 cd ..
-mv AnyKernel3/BakaSU_SUSFS.zip .
-ls -lsha BakaSU_SUSFS.zip
+mv "AnyKernel3/$ZIP_NAME" .
+ls -lsha "$ZIP_NAME"
