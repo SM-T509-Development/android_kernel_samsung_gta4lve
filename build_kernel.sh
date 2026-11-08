@@ -19,22 +19,24 @@ make -C $(pwd) O=$(pwd)/out BSP_BUILD_DT_OVERLAY=y CC=clang LD=ld.lld ARCH=arm64
 
 # auto zip flashable file for boot Image and ko files
 BUILD_TIME=$(date +%Y%m%d_%H%M%S)
-ZIP_NAME="BakaSU_SUSFS_${BUILD_TIME}.zip"
+ZIP_NAME="BakaSU_SUSFS.zip"
 
 cp out/vmlinux auto_patch_ko/vmlinux_error
 cd auto_patch_ko
 rm -rf patched_ko_files
-pahole -C task_struct vmlinux_fine  > layout_fine.txt
-pahole -C task_struct vmlinux_error > layout_error.txt
-python3 auto_patch_limited_dump.py --stock-layout layout_fine.txt --new-layout layout_error.txt
+STRUCTS=task_struct,cred,net_device,netdev_rx_queue,sk_buff,wireless_dev
+pahole -C $STRUCTS vmlinux_fine  > layout_fine.txt
+pahole -C $STRUCTS vmlinux_error > layout_error.txt
+python3 auto_patch_limited_dump.py --all --stock-layout layout_fine.txt --new-layout layout_error.txt
 cd ..
 
-cp out/Image AnyKernel3/Image
-cp auto_patch_ko/patched_ko_files/{mali_gondul.ko,sprdwl_ng.ko} AnyKernel3/modules/socko/
+cp out/arch/arm64/boot/Image AnyKernel3/Image
+mkdir -p AnyKernel3/modules/socko
+rm -f AnyKernel3/modules/socko/*.ko
+cp auto_patch_ko/patched_ko_files/*.ko AnyKernel3/modules/socko/
 
 cd AnyKernel3
-zip -r -9 "$ZIP_NAME" .
-mv "$ZIP_NAME" ..
+zip -r -9 BakaSU_SUSFS.zip Image  META-INF  anykernel.sh  modules  tools
 cd ..
-clear
-ls -lsha "$ZIP_NAME"
+mv AnyKernel3/BakaSU_SUSFS.zip .
+ls -lsha BakaSU_SUSFS.zip
