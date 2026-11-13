@@ -1145,7 +1145,7 @@ static int sprd_oled_backlight_init(struct sprd_panel *panel)
 		return -ENOMEM;
 
 	oled->bdev = devm_backlight_device_register(&panel->dev,
-			"sprd_backlight", &panel->dev, oled,
+			"panel", &panel->dev, oled,
 			&sprd_oled_backlight_ops, NULL);
 	if (IS_ERR(oled->bdev)) {
 		DRM_ERROR("failed to register oled backlight ops\n");
@@ -1237,7 +1237,7 @@ static int sprd_i2c_backlight_init(struct sprd_panel *panel)
 		props.max_brightness = 2047;
 
 	bl = devm_backlight_device_register(&panel->dev,
-			"sprd_backlight", &panel->dev, NULL,
+			"panel", &panel->dev, NULL,
 			&sprd_i2c_backlight_ops, &props);
 	if (IS_ERR(bl)) {
 		DRM_ERROR("failed to register i2c backlight device");

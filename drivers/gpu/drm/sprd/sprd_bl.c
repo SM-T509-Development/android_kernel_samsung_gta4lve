@@ -204,7 +204,7 @@ static int sprd_backlight_probe(struct platform_device *pdev)
 	}
 
 	bd = devm_backlight_device_register(&pdev->dev,
-			"sprd_backlight", &pdev->dev, bl,
+			"panel", &pdev->dev, bl,
 			&sprd_backlight_ops, NULL);
 	if (IS_ERR(bd)) {
 		dev_err(&pdev->dev, "failed to register sprd backlight ops\n");
