@@ -76,6 +76,19 @@ static void dphy_glb_disable(struct dphy_context *ctx)
 		(unsigned int)(~ctx_enable.ctrl_mask));
 }
 
+static void cali_dphy_glb_disable(struct dphy_context *ctx)
+{
+	regmap_update_bits(ctx_enable.regmap,
+		ctx_enable.ctrl_reg,
+		ctx_enable.ctrl_mask,
+		ctx_enable.ctrl_mask);
+
+	regmap_update_bits(ctx_enable.regmap,
+		ctx_enable.ctrl_reg,
+		ctx_enable.ctrl_mask,
+		(unsigned int)(~ctx_enable.ctrl_mask));
+}
+
 static void dphy_power_domain(struct dphy_context *ctx, int enable)
 {
 	if (enable) {
@@ -103,6 +116,7 @@ static struct dphy_glb_ops dphy_glb_ops = {
 	.enable = dphy_glb_enable,
 	.disable = dphy_glb_disable,
 	.power = dphy_power_domain,
+	.dphy_global_disable = cali_dphy_glb_disable,
 };
 
 static struct ops_entry entry = {

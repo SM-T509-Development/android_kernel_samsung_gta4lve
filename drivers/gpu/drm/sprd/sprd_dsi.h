@@ -198,6 +198,7 @@ struct dsi_glb_ops {
 	void (*disable)(struct dsi_context *ctx);
 	void (*reset)(struct dsi_context *ctx);
 	void (*power)(struct dsi_context *ctx, int enable);
+	void (*dsi_global_disable)(struct dsi_context *ctx);
 };
 
 struct sprd_dsi {
@@ -215,12 +216,17 @@ struct sprd_dsi {
 	struct dsi_context ctx;
 	struct sprd_dsi *dsi_master;
 	struct sprd_dsi *dsi_slave;
+	/* edid releated information for reporting display device HW info to framework */
+	struct edid edid_info;
+	struct drm_property *edid_prop;
+	struct drm_property_blob *edid_blob;
 };
 
 extern struct list_head dsi_core_head;
 extern struct list_head dsi_glb_head;
 
 int dsi_panel_set_dpms_mode(struct sprd_dsi *dsi);
+//void cali_dsi_glb_disable(struct dsi_context *ctx);
 
 #define dsi_core_ops_register(entry) \
 	disp_ops_register(entry, &dsi_core_head)

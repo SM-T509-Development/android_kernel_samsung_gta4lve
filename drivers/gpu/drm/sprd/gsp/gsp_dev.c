@@ -111,6 +111,10 @@ static struct gsp_core_ops gsp_r8p0_core_ops = {
 	.intercept = gsp_r8p0_core_intercept,
 	.reset = gsp_r8p0_core_reset,
 	.dump = gsp_r8p0_core_dump,
+/*Tab A8_T code for P230607-04686 by piaocanxi at 2023/06/23 start*/
+	.resume = gsp_r8p0_core_resume,
+	.suspend = gsp_r8p0_core_suspend,
+/*Tab A8_T code for P230607-04686 by piaocanxi at 2023/06/23 end*/
 };
 
 static struct gsp_core_ops gsp_r9p0_core_ops = {
@@ -148,7 +152,7 @@ static struct of_device_id gsp_dt_ids[] = {
 };
 MODULE_DEVICE_TABLE(of, gsp_dt_ids);
 
-static bool cali_mode;
+bool cali_mode;
 
 static int boot_mode_check(char *str)
 {
@@ -1169,7 +1173,7 @@ static int __init gsp_drv_init(void)
 
 	if (cali_mode) {
 		GSP_WARN("Calibration Mode! Don't register sprd gsp driver");
-		return 0;
+		//return 0;
 	}
 
 	GSP_INFO("gsp device init begin\n");

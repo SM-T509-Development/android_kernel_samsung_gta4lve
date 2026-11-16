@@ -22,9 +22,12 @@
 #include <linux/of_platform.h>
 #include <linux/pm_runtime.h>
 #include <video/mipi_display.h>
-//+Bug760817, fangzhihua.wt, add, 20220527, TP bringup
+/*HS03 code for SL6215DEV-872 by zhoulingyun at 20210909 start*/
 #include <linux/sprd_drm_notifier.h>
-//-Bug760817, fangzhihua.wt, add, 20220527, TP bringup
+/*HS03 code for SL6215DEV-872 by zhoulingyun at 20210909 end*/
+/*Tab A8 code for AX6300DEV-4080 by yuli at 2022/03/10 start*/
+#include <linux/touchscreen_info.h>
+/*Tab A8 code for AX6300DEV-4080 by yuli at 2022/03/10 end*/
 
 #include "disp_lib.h"
 #include "sprd_dpu.h"
@@ -138,7 +141,9 @@ static void sprd_dsi_encoder_enable(struct drm_encoder *encoder)
 {
 	struct sprd_dsi *dsi = encoder_to_dsi(encoder);
 	struct sprd_dpu *dpu = crtc_to_dpu(encoder->crtc);
+	/*Tab A8 code for AX6300DEV-875 by fengzhigang at 20210926 start*/
 	struct sprd_panel *panel = NULL;
+	/*Tab A8 code for AX6300DEV-875 by fengzhigang at 20210926 end*/
 	static bool is_enabled = true;
 
 	DRM_INFO("%s(last_dpms=%d, dpms=%d)\n",
@@ -165,12 +170,16 @@ static void sprd_dsi_encoder_enable(struct drm_encoder *encoder)
 	if (is_enabled) {
 		is_enabled = false;
 		dsi->ctx.is_inited = true;
-		if (dsi->panel)
+		/*Tab A8 code for AX6300DEV-875 by fengzhigang at 20210926 start*/
+		if (dsi->panel) {
 			panel = container_of(dsi->panel, struct sprd_panel, base);
+		}
 
-		if (panel && panel->info.esd_conf.esd_check_en && panel->esd_work_backup)
+		if (panel && panel->info.esd_conf.esd_check_en && panel->esd_work_backup) {
 			schedule_delayed_work(&panel->esd_work,
 						msecs_to_jiffies(panel->info.esd_conf.esd_check_period));
+		}
+		/*Tab A8 code for AX6300DEV-875 by fengzhigang at 20210926 end*/
 		mutex_unlock(&dsi_lock);
 		return;
 	}
@@ -184,7 +193,7 @@ static void sprd_dsi_encoder_enable(struct drm_encoder *encoder)
 	if (dsi->dsi_slave)
 		sprd_dsi_lp_cmd_enable(dsi->dsi_slave, true);
 
-	//+Bug760817, fangzhihua.wt, add, 20220527, TP bringup
+	/*HS03 code for SL6215DEV-872 by zhoulingyun at 20210909 start*/
 	if (dsi->panel) {
 		if ((dsi->ctx.last_dpms == DRM_MODE_DPMS_SUSPEND) &&
 		    (dsi->ctx.dpms == DRM_MODE_DPMS_ON)) {
@@ -204,9 +213,8 @@ static void sprd_dsi_encoder_enable(struct drm_encoder *encoder)
 				sprd_panel_enter_doze(dsi->panel);
 			}
 		}
-		DRM_INFO("%s( fang )\n",__func__);
 	}
-	//-Bug760817, fangzhihua.wt, add, 20220527, TP bringup
+	/*HS03 code for SL6215DEV-872 by zhoulingyun at 20210909 end*/
 	sprd_dsi_set_work_mode(dsi, dsi->ctx.work_mode);
 	sprd_dsi_state_reset(dsi);
 
@@ -251,6 +259,7 @@ static void sprd_dsi_encoder_enable(struct drm_encoder *encoder)
 	mutex_unlock(&dsi_lock);
 }
 
+/*HS03 code for SL6215DEV-872 by zhoulingyun at 20210909 start*/
 static void sprd_dsi_encoder_disable(struct drm_encoder *encoder)
 {
 	struct sprd_dsi *dsi = encoder_to_dsi(encoder);
@@ -271,14 +280,21 @@ static void sprd_dsi_encoder_disable(struct drm_encoder *encoder)
 		return;
 	}
 
-	//+Bug760817, fangzhihua.wt, add, 20220527, TP bringup
+/*Tab A8 code for AX6300DEV-4080 by yuli at 2022/03/10 start*/
+#if defined (CONFIG_TARGET_UMS512_1H10)
 	if (dsi->panel) {
-		if(strstr(dsi->panel->dev->of_node->full_name,"lcd_nt36523b_lce_panda_video_fhdp")){
-			disp_notifier_call_chain(DISPC_POWER_OFF, NULL);
+		if (tp_is_used == NVT_TOUCH) {
+			if ((dsi->ctx.dpms == DRM_MODE_DPMS_SUSPEND) &&
+			    ((dsi->ctx.last_dpms == DRM_MODE_DPMS_STANDBY)
+			     || (dsi->ctx.last_dpms == DRM_MODE_DPMS_ON))) {
+				disp_notifier_call_chain(DISPC_POWER_OFF, NULL);
+			} else {
+				disp_notifier_call_chain(DISPC_POWER_OFF, NULL);
+			}
 		}
-		DRM_INFO("%s( fang )\n",__func__);
 	}
-	//-Bug760817, fangzhihua.wt, add, 20220527, TP bringup
+#endif
+/*Tab A8 code for AX6300DEV-4080 by yuli at 2022/03/10 end*/
 
 	sprd_dpu_stop(dpu);
 	if (dsi->ctx.dpi_clk_div) {
@@ -294,27 +310,39 @@ static void sprd_dsi_encoder_disable(struct drm_encoder *encoder)
 		sprd_dsi_set_work_mode(dsi->dsi_slave, DSI_MODE_CMD);
 		sprd_dsi_lp_cmd_enable(dsi->dsi_slave, true);
 	}
-	//+Bug760817, fangzhihua.wt, add, 20220527, TP bringup
+
+	/*Tab A8 code for SR-AX6300-01-373 by luxinjun at 2021/09/30 start*/
 	if (dsi->panel) {
 		if ((dsi->ctx.dpms == DRM_MODE_DPMS_SUSPEND) &&
 		    ((dsi->ctx.last_dpms == DRM_MODE_DPMS_STANDBY)
 		     || (dsi->ctx.last_dpms == DRM_MODE_DPMS_ON))) {
-			if (!strstr(dsi->panel->dev->of_node->full_name, "lcd_nt36523b_lce_panda_video_fhdp")) {
+/*Tab A8 code for AX6300DEV-4080 by yuli at 2022/03/10 start*/
+#if defined (CONFIG_TARGET_UMS512_1H10)
+			if (tp_is_used != NVT_TOUCH) {
 				disp_notifier_call_chain(DISPC_POWER_OFF, NULL);
 			}
+#else
+			disp_notifier_call_chain(DISPC_POWER_OFF, NULL);
+#endif
 			sprd_panel_enter_doze(dsi->panel);
 			DRM_INFO("%s(panel enter doze)\n", __func__);
 		} else {
-			if (!strstr(dsi->panel->dev->of_node->full_name, "lcd_nt36523b_lce_panda_video_fhdp")) {
+#if defined (CONFIG_TARGET_UMS512_1H10)
+			if (tp_is_used != NVT_TOUCH) {
 				disp_notifier_call_chain(DISPC_POWER_OFF, NULL);
 			}
+#else
+			disp_notifier_call_chain(DISPC_POWER_OFF, NULL);
+#endif
+/*Tab A8 code for AX6300DEV-4080 by yuli at 2022/03/10 end*/
 			drm_panel_disable(dsi->panel);
 			if (dsi->phy->ctx.ulps_enable)
 				sprd_dphy_ulps_enter(dsi->phy);
 			drm_panel_unprepare(dsi->panel);
 		}
 	}
-	//-Bug760817, fangzhihua.wt, add, 20220527, TP bringup
+	/*Tab A8 code for SR-AX6300-01-373 by luxinjun at 2021/09/30 end*/
+
 	sprd_dphy_suspend(dsi->phy);
 	sprd_dsi_suspend(dsi);
 
@@ -324,6 +352,7 @@ static void sprd_dsi_encoder_disable(struct drm_encoder *encoder)
 	dsi->ctx.last_dpms = dsi->ctx.dpms;
 	mutex_unlock(&dsi_lock);
 }
+/*HS03 code for SL6215DEV-872 by zhoulingyun at 20210909 end*/
 
 static void sprd_dsi_encoder_mode_set(struct drm_encoder *encoder,
 				 struct drm_display_mode *mode,
@@ -385,7 +414,10 @@ static int sprd_dsi_encoder_init(struct drm_device *drm,
 static int sprd_dsi_find_panel(struct sprd_dsi *dsi)
 {
 	struct device *dev = dsi->host.dev;
-	struct device_node *child, *lcds_node;
+	/*Tab A8_S code for AX6300SDEV-234 by fengzhigang at 2022/05/24 start*/
+	struct device_node *child = NULL;
+	struct device_node *lcds_node;
+	/*Tab A8_S code for AX6300SDEV-234 by fengzhigang at 2022/05/24 end*/
 	struct drm_panel *panel;
 
 	/* search /lcds child node first */
@@ -498,6 +530,17 @@ static int sprd_dsi_host_attach(struct mipi_dsi_host *host,
 	else
 		dsi->phy->ctx.aod_mode = 0;
 
+	/*Tab A8 code for SR-AX6300-01-23 by fengzhigang at 2021/08/16 start*/
+	if (!of_property_read_u32(lcd_node, "sprd,dpi-clk-div", &val))
+        dsi->phy->ctx.dpi_clk_div = val;
+	DRM_INFO("dphy->ctx.dpi_clk_div =%d\n", dsi->phy->ctx.dpi_clk_div);
+	/*Tab A8 code for SR-AX6300-01-23 by fengzhigang at 2021/08/16 end*/
+	/* hs03 code for SL6215DEV-3924 by wenghailong at 2021/12/29 start */
+	if (!of_property_read_u32(lcd_node, "sprd,dphy-taget-val", &val)) {
+		dsi->phy->ctx.dphy_ta_get_val = val;
+		DRM_INFO("dphy->ctx.dphy_ta_get_val =%d\n", dsi->phy->ctx.dphy_ta_get_val);
+	}
+	/* hs03 code for SL6215DEV-3924 by wenghailong at 2021/12/29 end */
 	ret = of_property_read_u32(lcd_node, "sprd,video-lp-cmd-enable", &val);
 	if (!ret)
 		ctx->video_lp_cmd_en = val;
@@ -592,7 +635,9 @@ sprd_dsi_connector_mode_valid(struct drm_connector *connector,
 			 struct drm_display_mode *mode)
 {
 	struct sprd_dsi *dsi = connector_to_dsi(connector);
-	struct drm_display_mode *pmode;
+	/*Tab A8_S code for AX6300SDEV-234 by fengzhigang at 2022/05/24 start*/
+	struct drm_display_mode *pmode = NULL;
+	/*Tab A8_S code for AX6300SDEV-234 by fengzhigang at 2022/05/24 end*/
 
 	DRM_INFO("%s() mode: "DRM_MODE_FMT"\n", __func__, DRM_MODE_ARG(mode));
 
@@ -653,6 +698,27 @@ static void sprd_dsi_connector_destroy(struct drm_connector *connector)
 	drm_connector_cleanup(connector);
 }
 
+static int sprd_dsi_atomic_get_property(struct drm_connector *connector,
+					const struct drm_connector_state *state,
+					struct drm_property *property,
+					uint64_t *val)
+{
+	struct sprd_dsi *dsi = connector_to_dsi(connector);
+
+	DRM_DEBUG("%s()\n", __func__);
+
+	if (property == dsi->edid_prop) {
+		memcpy(dsi->edid_blob->data, &dsi->edid_info, sizeof(struct edid));
+		*val = dsi->edid_blob->base.id;
+		DRM_INFO("%s() val = %d\n", __func__, dsi->edid_blob->base.id);
+	} else {
+		DRM_ERROR("property %s is invalid\n", property->name);
+ 		return -EINVAL;
+	}
+
+	return 0;
+}
+
 static const struct drm_connector_funcs sprd_dsi_atomic_connector_funcs = {
 	.fill_modes = drm_helper_probe_single_connector_modes,
 	.detect = sprd_dsi_connector_detect,
@@ -660,12 +726,14 @@ static const struct drm_connector_funcs sprd_dsi_atomic_connector_funcs = {
 	.reset = drm_atomic_helper_connector_reset,
 	.atomic_duplicate_state = drm_atomic_helper_connector_duplicate_state,
 	.atomic_destroy_state = drm_atomic_helper_connector_destroy_state,
+	.atomic_get_property = sprd_dsi_atomic_get_property,
 };
 
 static int sprd_dsi_connector_init(struct drm_device *drm, struct sprd_dsi *dsi)
 {
 	struct drm_encoder *encoder = &dsi->encoder;
 	struct drm_connector *connector = &dsi->connector;
+	struct drm_property *prop;
 	int ret;
 
 	connector->polled = DRM_CONNECTOR_POLL_HPD;
@@ -682,6 +750,24 @@ static int sprd_dsi_connector_init(struct drm_device *drm, struct sprd_dsi *dsi)
 				 &sprd_dsi_connector_helper_funcs);
 
 	drm_mode_connector_attach_encoder(connector, encoder);
+
+	dsi->edid_blob = drm_property_create_blob(drm, (sizeof(struct edid) + 1), &dsi->edid_info);
+	if (IS_ERR(dsi->edid_blob)) {
+		DRM_ERROR("drm_property_create_blob edid blob failed\n");
+		return PTR_ERR(dsi->edid_blob);
+	}
+
+	prop = drm_property_create(drm, DRM_MODE_PROP_BLOB, "EDID INFO", 0);
+	if (!prop) {
+		DRM_ERROR("drm_property_create dpu version failed\n");
+		return -ENOMEM;
+	}
+
+	drm_object_attach_property(&connector->base, prop, dsi->edid_blob->base.id);
+	dsi->edid_prop = prop;
+
+	DRM_INFO("dsi->edid_blob->base.id:%d\n", dsi->edid_blob->base.id);
+
 
 	return 0;
 }
@@ -851,6 +937,25 @@ static int sprd_dsi_device_create(struct sprd_dsi *dsi,
 	return ret;
 }
 
+static unsigned char kEdid0[128] = {
+        0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x1c, 0xec, 0x01, 0x00,
+        0x01, 0x00, 0x00, 0x00, 0x1b, 0x10, 0x01, 0x03, 0x80, 0x50, 0x2d, 0x78,
+        0x0a, 0x0d, 0xc9, 0xa0, 0x57, 0x47, 0x98, 0x27, 0x12, 0x48, 0x4c, 0x00,
+        0x00, 0x00, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01,
+        0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x02, 0x3a, 0x80, 0x18, 0x71, 0x38,
+        0x2d, 0x40, 0x58, 0x2c, 0x45, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0xfc, 0x00, 0x45, 0x4d, 0x55, 0x5f, 0x64, 0x69, 0x73,
+        0x70, 0x6c, 0x61, 0x79, 0x5f, 0x30, 0x00, 0x4b
+};
+
+static void sprd_edid_set_default_prop(struct edid *edid_info)
+{
+	memcpy(edid_info, kEdid0, sizeof(struct edid));
+}
+
 static int sprd_dsi_context_init(struct sprd_dsi *dsi, struct device_node *np)
 {
 	struct dsi_context *ctx = &dsi->ctx;
@@ -909,6 +1014,8 @@ static int sprd_dsi_context_init(struct sprd_dsi *dsi, struct device_node *np)
 	else
 		ctx->int1_mask = 0xffffffff;
 
+	sprd_edid_set_default_prop(&dsi->edid_info);
+
 	return 0;
 }
 
@@ -942,7 +1049,7 @@ static int sprd_dsi_probe(struct platform_device *pdev)
 
 	if (calibration_mode) {
 		DRM_WARN("Calibration Mode! Don't register sprd dsi driver\n");
-		return -ENODEV;
+		//return -ENODEV;
 	}
 
 	dsi = devm_kzalloc(&pdev->dev, sizeof(*dsi), GFP_KERNEL);
