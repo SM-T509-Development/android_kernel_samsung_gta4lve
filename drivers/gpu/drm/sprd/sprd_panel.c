@@ -171,6 +171,7 @@ static int sprd_panel_send_cmds(struct mipi_dsi_device *dsi,
 	return 0;
 }
 
+int tp_gesture_flag = 0;
 static int sprd_panel_unprepare(struct drm_panel *p)
 {
 	struct sprd_panel *panel = to_sprd_panel(p);
@@ -1807,7 +1808,7 @@ static int sprd_panel_remove(struct mipi_dsi_device *slave)
 /**
 *Name：sprd_panel_shutdown
 *Author：hehaoran
-*Date�?021.10.18
+*Date\EF\BC?021.10.18
 *Param：struct mipi_dsi_device *slave
 *Return：NA
 *Purpose：change tp_gesture make vsp and vsn  async off
