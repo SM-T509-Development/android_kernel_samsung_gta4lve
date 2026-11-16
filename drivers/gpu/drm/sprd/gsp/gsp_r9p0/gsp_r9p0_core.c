@@ -1751,6 +1751,7 @@ int gsp_r9p0_core_trigger(struct gsp_core *c)
 	base = c->base;
 	cfg = (struct gsp_r9p0_cfg *)kcfg->cfg;
 
+
 	gsp_r9p0_coef_gen_and_cfg(core, cfg);
 
 	gsp_r9p0_core_misc_reg_set(c, cfg);

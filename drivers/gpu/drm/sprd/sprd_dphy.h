@@ -23,6 +23,12 @@ struct dphy_context {
 	u32 chip_id;
 	bool ulps_enable;
 	bool is_enabled;
+	/*Tab A8 code for SR-AX6300-01-23 by fengzhigang at 2021/08/16 start*/
+	int dpi_clk_div;
+	/*Tab A8 code for SR-AX6300-01-23 by fengzhigang at 2021/08/16 end*/
+	/* hs03 code for SL6215DEV-3924 by wenghailong at 2021/12/29 start */
+	u8 dphy_ta_get_val;
+	/* hs03 code for SL6215DEV-3924 by wenghailong at 2021/12/29 end */
 };
 
 struct dphy_pll_ops {
@@ -67,6 +73,7 @@ struct dphy_glb_ops {
 	void (*enable)(struct dphy_context *ctx);
 	void (*disable)(struct dphy_context *ctx);
 	void (*power)(struct dphy_context *ctx, int enable);
+	void (*dphy_global_disable)(struct dphy_context *ctx);
 };
 
 struct sprd_dphy {
@@ -117,5 +124,7 @@ void sprd_dphy_force_pll(struct sprd_dphy *dphy, bool enable);
 void sprd_dphy_hs_clk_en(struct sprd_dphy *dphy, bool enable);
 void sprd_dphy_test_write(struct sprd_dphy *dphy, u8 address, u8 data);
 u8 sprd_dphy_test_read(struct sprd_dphy *dphy, u8 address);
+//void cali_dphy_power_domain(struct dphy_context *ctx, int enable);
 
+//void cali_dphy_glb_disable(struct dphy_context *ctx);
 #endif /* _SPRD_DPHY_H_ */

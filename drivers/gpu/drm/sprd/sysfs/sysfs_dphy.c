@@ -28,6 +28,21 @@ static int ulps_en;
 static u32 input_param[64];
 static u32 read_buf[64];
 
+static ssize_t cali_dphy_suspend_store(struct device *dev,
+				struct device_attribute *attr,
+				const char *buf, size_t count)
+{
+	struct sprd_dphy *dphy = dev_get_drvdata(dev);
+
+	//sprd_dphy_suspend(dphy);
+	//cali_dphy_glb_disable(&dphy->ctx);
+	dphy->glb->dphy_global_disable(&dphy->ctx);
+	//cali_dphy_power_domain(&dphy->ctx, 0);
+
+	return count;
+}
+static DEVICE_ATTR_WO(cali_dphy_suspend);
+
 static ssize_t reg_read_store(struct device *dev,
 				struct device_attribute *attr,
 				const char *buf, size_t count)
@@ -106,8 +121,8 @@ static ssize_t reg_read_show(struct device *dev,
 			break;
 		}
 		ret += snprintf(buf + ret, PAGE_SIZE, fmt,
-			input_param[0] + i * reg_stride,
-			read_buf[i]);
+				input_param[0] + i * reg_stride,
+				read_buf[i]);
 	}
 
 	return ret;
@@ -213,6 +228,8 @@ static ssize_t hop_store(struct device *dev,
 			struct device_attribute *attr,
 			const char *buf, size_t count)
 {
+/*Tab A8 code for AX6300DEV-207 by chenpengbo at 2021/09/18 start*/
+#ifndef CONFIG_TARGET_UMS512_1H10
 	int ret;
 	int delta;
 	struct sprd_dphy *dphy = dev_get_drvdata(dev);
@@ -247,7 +264,8 @@ static ssize_t hop_store(struct device *dev,
 	delta = hop_freq - ctx->freq;
 	sprd_dphy_hop_config(dphy, delta, 200);
 	mutex_unlock(&dphy->ctx.lock);
-
+#endif
+/*Tab A8 code for AX6300DEV-207 by chenpengbo at 2021/09/18 end*/
 	return count;
 }
 static DEVICE_ATTR_RW(hop);
@@ -416,6 +434,7 @@ static struct attribute *dphy_attrs[] = {
 	&dev_attr_resume.attr,
 	&dev_attr_reset.attr,
 	&dev_attr_shutdown.attr,
+	&dev_attr_cali_dphy_suspend.attr,
 	NULL,
 };
 ATTRIBUTE_GROUPS(dphy);

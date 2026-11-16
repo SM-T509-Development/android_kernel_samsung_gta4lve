@@ -62,8 +62,6 @@ LIST_HEAD(dpu_glb_head);
 bool calibration_mode;
 static unsigned long frame_count;
 module_param(frame_count, ulong, 0444);
-//bug 766261,cjd.wt,modify for check RAM fail,2022/6/8
-static atomic_t logo2animation = { -1 };
 
 static int sprd_dpu_init(struct sprd_dpu *dpu);
 static int sprd_dpu_uninit(struct sprd_dpu *dpu);
@@ -190,6 +188,7 @@ static void sprd_plane_cleanup_fb(struct drm_plane *plane,
 	struct sprd_gem_obj *sprd_gem;
 	struct sprd_dpu *dpu;
 	int i;
+	static atomic_t logo2animation = { -1 };
 
 	if ((curr_state->fb == old_state->fb) || !old_state->fb)
 		return;
@@ -835,6 +834,7 @@ static int sprd_crtc_create_properties(struct drm_crtc *crtc)
 	struct drm_device *drm = dpu->crtc.dev;
 	struct drm_property *prop;
 	struct drm_property_blob *blob;
+	struct drm_mode_config *config;
 	size_t blob_size;
 
 	blob_size = strlen(dpu->ctx.version) + 1;
@@ -865,6 +865,9 @@ static int sprd_crtc_create_properties(struct drm_crtc *crtc)
 		return -ENOMEM;
 	}
 	drm_object_attach_property(&crtc->base, prop, dpu->ctx.corner_size);
+
+	config = &crtc->dev->mode_config;
+	drm_object_attach_property(&crtc->base, config->ctm_property, 0);
 
 	return 0;
 }
@@ -1234,36 +1237,10 @@ static int sprd_dpu_probe(struct platform_device *pdev)
 	const char *str;
 	int ret;
 
-//bug 766261,cjd.wt,modify for check RAM fail,2022/6/8,start
 	if (calibration_mode) {
-		struct device_node *node;
-		struct resource r;
-		int ret;
-
 		DRM_WARN("Calibration Mode! Don't register sprd dpu driver\n");
-		node = of_parse_phandle(np, "sprd,logo-memory", 0);
-		if (!node) {
-			DRM_INFO("no sprd,logo-memory specified\n");
-			return -ENODEV;
-		}
-
-		ret = of_address_to_resource(node, 0, &r);
-		of_node_put(node);
-		if (ret) {
-			DRM_ERROR("invalid logo reserved memory node!\n");
-			return -EINVAL;
-		}
-
-		if (unlikely(atomic_inc_not_zero(&logo2animation)) && r.start) {
-			DRM_INFO("free logo memory addr:0x%lx size:0x%lx\n",
-				r.start, resource_size(&r));
-			free_reserved_area(phys_to_virt(r.start),
-				phys_to_virt(r.start + resource_size(&r)),
-				-1, "logo");
-		}
 		return -ENODEV;
 	}
-//bug 766261,cjd.wt,modify for check RAM fail,2022/6/8,end
 
 	dpu = devm_kzalloc(&pdev->dev, sizeof(*dpu), GFP_KERNEL);
 	if (!dpu)

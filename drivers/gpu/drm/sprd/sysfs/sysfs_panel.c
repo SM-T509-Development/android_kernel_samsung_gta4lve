@@ -25,9 +25,34 @@
 #include "sprd_panel.h"
 #include "sprd_dsi.h"
 #include "sysfs_display.h"
-
+extern const char *lcd_name;
 #define host_to_dsi(host) \
 	container_of(host, struct sprd_dsi, host)
+
+
+static ssize_t oled_backlight_store(struct device *dev,
+				struct device_attribute *attr,
+				const char *buf, size_t count)
+{
+	struct sprd_panel *panel = dev_get_drvdata(dev);
+	int brightness;
+	int ret;
+	if (strstr(lcd_name,"lcd_dummy_mipi_hd") != NULL){
+		printk("lcd_name = %c", lcd_name);
+		return 0;
+	}
+	ret = kstrtoint(buf, 10, &brightness);
+	if (ret) {
+		pr_err("Invalid input brightness value\n");
+		return -EINVAL;
+	}
+
+	panel->oled_bdev->props.brightness = brightness;
+	sprd_oled_set_brightness(panel->oled_bdev);
+
+	return count;
+}
+static DEVICE_ATTR_WO(oled_backlight);
 
 static ssize_t name_show(struct device *dev,
 		struct device_attribute *attr, char *buf)
@@ -211,8 +236,9 @@ static ssize_t esd_check_enable_show(struct device *dev,
 			       char *buf)
 {
 	struct sprd_panel *panel = dev_get_drvdata(dev);
-
+	/*Tab A8 code for AX6300DEV-875 by fengzhigang at 20210926 start*/
 	return snprintf(buf, PAGE_SIZE, "%u\n", panel->info.esd_conf.esd_check_en);
+	/*Tab A8 code for AX6300DEV-875 by fengzhigang at 20210926 end*/
 }
 
 static ssize_t esd_check_enable_store(struct device *dev,
@@ -229,6 +255,7 @@ static ssize_t esd_check_enable_store(struct device *dev,
 	}
 
 	if (enable) {
+		/*Tab A8 code for AX6300DEV-875 by fengzhigang at 20210926 start*/
 		info->esd_conf.esd_check_en = true;
 		if (!pm_runtime_suspended(panel->slave->host->dev) &&
 		    !panel->esd_work_pending) {
@@ -244,6 +271,7 @@ static ssize_t esd_check_enable_store(struct device *dev,
 			panel->esd_work_pending = false;
 		}
 		info->esd_conf.esd_check_en = false;
+		/*Tab A8 code for AX6300DEV-875 by fengzhigang at 20210926 end*/
 	}
 
 	return count;
@@ -256,8 +284,9 @@ static ssize_t esd_check_mode_show(struct device *dev,
 			       char *buf)
 {
 	struct sprd_panel *panel = dev_get_drvdata(dev);
-
+	/*Tab A8 code for AX6300DEV-875 by fengzhigang at 20210926 start*/
 	return snprintf(buf, PAGE_SIZE, "%u\n", panel->info.esd_conf.esd_check_mode);
+	/*Tab A8 code for AX6300DEV-875 by fengzhigang at 20210926 end*/
 }
 
 static ssize_t esd_check_mode_store(struct device *dev,
@@ -271,8 +300,9 @@ static ssize_t esd_check_mode_store(struct device *dev,
 		pr_err("invalid input for esd check mode\n");
 		return -EINVAL;
 	}
-
+	/*Tab A8 code for AX6300DEV-875 by fengzhigang at 20210926 start*/
 	panel->info.esd_conf.esd_check_mode = mode;
+	/*Tab A8 code for AX6300DEV-875 by fengzhigang at 20210926 end*/
 
 	return count;
 
@@ -284,8 +314,9 @@ static ssize_t esd_check_period_show(struct device *dev,
 			       char *buf)
 {
 	struct sprd_panel *panel = dev_get_drvdata(dev);
-
+	/*Tab A8 code for AX6300DEV-875 by fengzhigang at 20210926 start*/
 	return snprintf(buf, PAGE_SIZE, "%u\n", panel->info.esd_conf.esd_check_period);
+	/*Tab A8 code for AX6300DEV-875 by fengzhigang at 20210926 end*/
 }
 
 static ssize_t esd_check_period_store(struct device *dev,
@@ -299,8 +330,9 @@ static ssize_t esd_check_period_store(struct device *dev,
 		pr_err("invalid input for esd check period\n");
 		return -EINVAL;
 	}
-
+	/*Tab A8 code for AX6300DEV-875 by fengzhigang at 20210926 start*/
 	panel->info.esd_conf.esd_check_period = period;
+	/*Tab A8 code for AX6300DEV-875 by fengzhigang at 20210926 end*/
 
 	return count;
 
@@ -312,8 +344,10 @@ static ssize_t esd_check_register_show(struct device *dev,
 			       char *buf)
 {
 	struct sprd_panel *panel = dev_get_drvdata(dev);
+	/*Tab A8 code for AX6300DEV-875 by fengzhigang at 20210926 start*/
 	int reg_len = panel->info.esd_conf.esd_check_reg_count;
-	int index, ret= 0;
+	int index = 0;
+	int ret = 0;
 
 	for (index = 0; index < reg_len; index++) {
 		ret += snprintf(buf + ret, PAGE_SIZE, "esd reg%d: 0x%02x\n",
@@ -321,6 +355,7 @@ static ssize_t esd_check_register_show(struct device *dev,
 	}
 
 	return ret;
+	/*Tab A8 code for AX6300DEV-875 by fengzhigang at 20210926 end*/
 }
 
 static ssize_t esd_check_register_store(struct device *dev,
@@ -328,10 +363,11 @@ static ssize_t esd_check_register_store(struct device *dev,
 				const char *buf, size_t count)
 {
 	struct sprd_panel *panel = dev_get_drvdata(dev);
+	/*Tab A8 code for AX6300DEV-875 by fengzhigang at 20210926 start*/
 	int reg_len = panel->info.esd_conf.esd_check_reg_count;
 	uint8_t input_param[2];
-	int reg_index;
-	int len;
+	int reg_index = 0;
+	int len = 0;
 
 	len = str_to_u8_array(buf, 16, input_param, 2);
 	if (len != 2) {
@@ -340,12 +376,13 @@ static ssize_t esd_check_register_store(struct device *dev,
 	}
 
 	reg_index = input_param[0] - 1;
-	if (reg_index > (reg_len - 1) || reg_index < 0) {
+	if ((reg_index > (reg_len - 1)) || (reg_index < 0)) {
 		pr_err("invalid input for esd check register, index out of reg size\n");
 		return -EINVAL;
 	}
 
 	panel->info.esd_conf.reg_seq[reg_index] = input_param[1];
+	/*Tab A8 code for AX6300DEV-875 by fengzhigang at 20210926 end*/
 
 	return count;
 
@@ -357,8 +394,12 @@ static ssize_t esd_check_value_show(struct device *dev,
 			       char *buf)
 {
 	struct sprd_panel *panel = dev_get_drvdata(dev);
+	/*Tab A8 code for AX6300DEV-875 by fengzhigang at 20210926 start*/
 	int reg_len = panel->info.esd_conf.esd_check_reg_count;
-	int i, j, pre_reg_len, ret= 0;
+	int i = 0;
+	int j = 0;
+	int pre_reg_len = 0;
+	int ret= 0;
 
 	pre_reg_len = 0;
 	for (i = 0; i < reg_len; i++) {
@@ -370,8 +411,9 @@ static ssize_t esd_check_value_show(struct device *dev,
 		pre_reg_len += panel->info.esd_conf.val_len_array[i];
 	}
 	return ret;
+	/*Tab A8 code for AX6300DEV-875 by fengzhigang at 20210926 end*/
 }
-
+/*Tab A8 code for AX6300DEV-875 by fengzhigang at 20210926 start*/
 static ssize_t esd_check_value_store(struct device *dev,
 				struct device_attribute *attr,
 				const char *buf, size_t count)
@@ -380,22 +422,30 @@ static ssize_t esd_check_value_store(struct device *dev,
 	int reg_len = panel->info.esd_conf.esd_check_reg_count;
 	uint8_t input_param[6];
 	uint8_t *tmp_val_seq;
-	int len, reg_index, i, j, k, current_index, val_size, new_total_val_count, pre_reg_len = 0;
+	int len = 0;
+	int reg_index = 0;
+	int i = 0;
+	int j = 0;
+	int k = 0;
+	int current_index = 0;
+	int val_size = 0;
+	int new_total_val_count = 0;
+	int pre_reg_len = 0;
 
 	len = str_to_u8_array(buf, 16, input_param, 6);
-	if (len < 3 || len > 6) {
+	if ((len < 3 )|| (len > 6)) {
 		pr_err("invalid input for esd check value, need 2 parameters\n");
 		return -EINVAL;
 	}
 
 	reg_index = input_param[0] - 1;
-	if (reg_index > (reg_len - 1) || reg_index < 0) {
+	if ((reg_index > (reg_len - 1)) || (reg_index < 0)) {
 		pr_err("invalid input for esd check register, index out of reg size\n");
 		return -EINVAL;
 	}
 
 	val_size = input_param[1];
-	if (val_size < 1 || val_size > 4) {
+	if ((val_size < 1) || (val_size > 4)) {
 		pr_err("invalid input for esd check value count, value count out of reg size\n");
 		return -EINVAL;
 	}
@@ -404,54 +454,59 @@ static ssize_t esd_check_value_store(struct device *dev,
 		new_total_val_count = (panel->info.esd_conf.total_esd_val_count + val_size -
 					panel->info.esd_conf.val_len_array[reg_index]);
 		tmp_val_seq = kzalloc(new_total_val_count, GFP_KERNEL);
-		for (i = 0; i < reg_index; i++)
+		for (i = 0; i < reg_index; i++) {
 			pre_reg_len += panel->info.esd_conf.val_len_array[i];
+		}
 
-		for (i = 0; i < pre_reg_len; i++)
+		for (i = 0; i < pre_reg_len; i++) {
 			tmp_val_seq[i] = panel->info.esd_conf.val_seq[i];
+		}
 
-		for (j = 0; j < val_size; j++)
+		for (j = 0; j < val_size; j++) {
 			tmp_val_seq[i + j] = input_param[j + 2];
+		}
 
 		current_index = i + j;
-		for (k = 0; (k + current_index ) < new_total_val_count; k++)
+		for (k = 0; (k + current_index ) < new_total_val_count; k++) {
 			tmp_val_seq[current_index + k] = panel->info.esd_conf.val_seq[i +
 						panel->info.esd_conf.val_len_array[reg_index] + k];
+		}
 
 		panel->info.esd_conf.val_len_array[reg_index] = val_size;
 		panel->info.esd_conf.total_esd_val_count = new_total_val_count;
 		kfree(panel->info.esd_conf.val_seq);
 		panel->info.esd_conf.val_seq = tmp_val_seq;
 	} else {
-		for (i = 0; i < reg_index; i++)
+		for (i = 0; i < reg_index; i++) {
 			pre_reg_len = panel->info.esd_conf.val_len_array[i];
+		}
 
 		for (j = 0; j < val_size; j++) {
 			panel->info.esd_conf.val_seq[j + pre_reg_len] = input_param[j + 2];
 		}
 	}
 
-	for (i = 0; i < reg_index; i++)
+	for (i = 0; i < reg_index; i++) {
 		pre_reg_len += panel->info.esd_conf.val_len_array[i];
-
+	}
 	return count;
 
 }
 static DEVICE_ATTR_RW(esd_check_value);
-
+/*Tab A8 code for AX6300DEV-875 by fengzhigang at 20210926 end*/
 static ssize_t suspend_store(struct device *dev,
 				struct device_attribute *attr,
 				const char *buf, size_t count)
 {
 	struct sprd_panel *panel = dev_get_drvdata(dev);
-	struct mipi_dsi_host *host = panel->slave->host;
-	struct sprd_dsi *dsi = host_to_dsi(host);
+	//struct mipi_dsi_host *host = panel->slave->host;
+	//struct sprd_dsi *dsi = host_to_dsi(host);
 
-	if (dsi->ctx.is_inited && panel->is_enabled) {
+	//if (dsi->ctx.is_inited && panel->is_enabled) {
 		drm_panel_disable(&panel->base);
 		drm_panel_unprepare(&panel->base);
-		panel->is_enabled = false;
-	}
+		//panel->is_enabled = false;
+	//}
 
 	return count;
 }
@@ -462,14 +517,14 @@ static ssize_t resume_store(struct device *dev,
 				const char *buf, size_t count)
 {
 	struct sprd_panel *panel = dev_get_drvdata(dev);
-	struct mipi_dsi_host *host = panel->slave->host;
-	struct sprd_dsi *dsi = host_to_dsi(host);
+	//struct mipi_dsi_host *host = panel->slave->host;
+	//struct sprd_dsi *dsi = host_to_dsi(host);
 
-	if (dsi->ctx.is_inited && (!panel->is_enabled)) {
+	//if (dsi->ctx.is_inited && (!panel->is_enabled)) {
 		drm_panel_prepare(&panel->base);
 		drm_panel_enable(&panel->base);
-		panel->is_enabled = true;
-	}
+		//panel->is_enabled = true;
+	//}
 
 	return count;
 }
@@ -529,6 +584,7 @@ static struct attribute *panel_attrs[] = {
 	&dev_attr_esd_check_value.attr,
 	&dev_attr_suspend.attr,
 	&dev_attr_resume.attr,
+	&dev_attr_oled_backlight.attr,
 	&dev_attr_load_lcddtb.attr,
 	NULL,
 };

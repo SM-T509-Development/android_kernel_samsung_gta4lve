@@ -71,6 +71,12 @@ static void dsi_glb_disable(struct dsi_context *ctx)
 	clk_disable_unprepare(clk_ap_ahb_dsi_eb);
 }
 
+static void cali_dsi_glb_disable(struct dsi_context *ctx)
+{
+	//clk_prepare_enable(clk_ap_ahb_dsi_eb);
+	clk_disable_unprepare(clk_ap_ahb_dsi_eb);
+}
+
 static void dsi_reset(struct dsi_context *ctx)
 {
 	regmap_update_bits(ctx_reset.regmap,
@@ -89,6 +95,7 @@ static struct dsi_glb_ops dsi_glb_ops = {
 	.reset = dsi_reset,
 	.enable = dsi_glb_enable,
 	.disable = dsi_glb_disable,
+	.dsi_global_disable = cali_dsi_glb_disable,
 };
 
 static struct ops_entry entry = {

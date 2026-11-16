@@ -17,36 +17,100 @@
 #include <linux/of.h>
 #include <linux/of_gpio.h>
 #include <linux/pm_runtime.h>
-#include <linux/sprd_dfs_drv.h>	//bug P220705-06311 ,pengzhenhua1.wt,modify,20220725,DPU underflow
+#include <linux/reboot.h>
 #include <video/mipi_display.h>
 #include <video/of_display_timing.h>
 #include <video/videomode.h>
-#include <linux/hardware_info.h>	//Bug760817, pengzhenhua1.wt, add, 20220527, lcd bringup
 #include "sprd_dpu.h"
 #include "sprd_panel.h"
 #include "dsi/sprd_dsi_api.h"
 #include "sysfs/sysfs_display.h"
-//+Bug760817, pengzhenhua1.wt, add, 20220525, lcd bringup
-#include "lcm_cust_common.h"
+/*Tab A8 code for AX6300DEV-805 by suyurui at 2021/10/9 start*/
+#include <linux/touchscreen_info.h>
+/*Tab A8 code for AX6300DEV-805 by suyurui at 2021/10/9 end*/
+/*Tab A8_T code for  P221008-02152 by zhawei at 2022/10/27 start*/
+#ifdef CONFIG_TARGET_UMS512_1H10
+#include <linux/kthread.h>
+#include <linux/sprd_dfs_drv.h>
+#endif
+/*Tab A8_T code for  P221008-02152 by zhawei at 2022/10/27 end*/
 
-//-Bug760817, pengzhenhua1.wt, add, 20220525, lcd bringup
 #define SPRD_MIPI_DSI_FMT_DSC 0xff
 #define SPRD_OLED_DEFAULT_BRIGHTNESS 25
-static DEFINE_MUTEX(panel_lock);
-extern char Lcm_name[HARDWARE_MAX_ITEM_LONGTH];	//Bug760817, pengzhenhua1.wt, add, 20220527, lcd bringup
-static int sprd_oled_set_brightness(struct backlight_device *bdev);
+/* HS03 code for SL6215DEV-3752 by LiChao at 20211127 start */
+#define CUSTOM_CMD_PAYLOAD_SIZE 2
+/* HS03 code for SL6215DEV-3752 by LiChao at 20211127 end */
 
+static DEFINE_MUTEX(panel_lock);
+
+/*Tab A8_T code for P221008-02152 by zhawei at 2022/10/27 start*/
+#ifdef CONFIG_TARGET_UMS512_1H10
+int8_t g_is_ddr_loadon = 0;
+int8_t g_needed_loadon_ddr = 0;
+const char *ddr_lcdon = "lcdon";
+const char *ddr_lcdoff = "lcdoff";
+#endif
+/*Tab A8_T code for P221008-02152 by zhawei at 2022/10/27 end*/
 const char *lcd_name;
+
+/* HS03 code for SL6215DEV-3752 by LiChao at 20211127 start */
+const char *lcd_noise;
+char noise_val;
+static char is_init_code = 0;
+/* HS03 code for SL6215DEV-3752 by LiChao at 20211127 end */
+
+/*HS03 code for SR-SL6215-01-82 by LiChao at 20210809 start*/
+unsigned int tp_gesture = 0;
+EXPORT_SYMBOL(tp_gesture);
+/*HS03 code for SR-SL6215-01-82 by LiChao at 20210809 end*/
 static int __init lcd_name_get(char *str)
 {
 	if (str != NULL)
 		lcd_name = str;
 	DRM_INFO("lcd name from uboot: %s\n", lcd_name);
-	strncpy(Lcm_name, lcd_name, strlen(lcd_name)+1);	//Bug760817, pengzhenhua1.wt, add, 20220527, lcd bringup
 	return 0;
 }
 __setup("lcd_name=", lcd_name_get);
 
+/* HS03 code for SL6215DEV-3752 by LiChao at 20211127 start */
+static int __init lcd_noise_get(char *str)
+{
+	if (str != NULL){
+		lcd_noise = str;
+		sscanf(lcd_noise, "%x", &noise_val);
+	}
+	DRM_INFO("lcd noise from LK cmdline: %s, %x \n", lcd_noise, noise_val);
+	return 0;
+}
+__setup("panel_noise=", lcd_noise_get);
+/* HS03 code for SL6215DEV-3752 by LiChao at 20211127 end */
+
+/*Tab A8_T code for P221008-02152 by zhawei at 2022/10/27 start*/
+#ifdef CONFIG_TARGET_UMS512_1H10
+int get_scene_dfs_count(const char *scenario) {
+
+	unsigned int scene_num = 0;
+	char *name = 0;
+	unsigned int freq = 0;
+	unsigned int count = 0;
+	unsigned int magic = 0;
+
+	int i = 0;
+	int err = 0;
+
+	err = get_scene_num(&scene_num);
+	for (i = 0; i < scene_num; i++) {
+		err = get_scene_info(&name, &freq, &count, &magic, i);
+		DRM_INFO("lcd scene i:%d,name:%s,scenario:%s\n",i,name,scenario);
+		if (err == 0 && strcmp(name, scenario) == 0) {
+			DRM_INFO("lcd scene i:%d,scenario:%s  count:%d break\n", i, name, count);
+			break;
+		}
+	}
+	return count;
+}
+#endif
+/*Tab A8_T code for P221008-02152 by zhawei at 2022/10/27 end*/
 static inline struct sprd_panel *to_sprd_panel(struct drm_panel *panel)
 {
 	return container_of(panel, struct sprd_panel, base);
@@ -58,6 +122,9 @@ static int sprd_panel_send_cmds(struct mipi_dsi_device *dsi,
 	struct sprd_panel *panel;
 	const struct dsi_cmd_desc *cmds = data;
 	u16 len;
+	/* HS03 code for SL6215DEV-3752 by LiChao at 20211127 start */
+	u8 noise_payload[CUSTOM_CMD_PAYLOAD_SIZE] = {0xF6, 0x3E};
+	/* HS03 code for SL6215DEV-3752 by LiChao at 20211127 end */
 
 	if ((cmds == NULL) || (dsi == NULL))
 		return -EINVAL;
@@ -66,12 +133,35 @@ static int sprd_panel_send_cmds(struct mipi_dsi_device *dsi,
 
 	while (size > 0) {
 		len = (cmds->wc_h << 8) | cmds->wc_l;
+		/*HS03 code for SR-SL6215-01-118 by LiChao at 20210830 start*/
+		if(cmds->data_type == 0xFF){
+			if ((tp_gesture != 0) && (panel->info.ddi_need_tp_reset != 0) && (panel->info.ddi_tp_reset_gpio > 0)){
+				//TODO: HS03 Set tp reset pin 1
+				if (gpio_is_valid(panel->info.ddi_tp_reset_gpio)){
+					DRM_INFO("TP reset in init code\n");
+					gpio_set_value(panel->info.ddi_tp_reset_gpio, 1);
+				}
+			}
+		}
+		/*HS03 code for SR-SL6215-01-118 by LiChao at 20210830 end*/
 
-		if (panel->info.use_dcs)
-			mipi_dsi_dcs_write_buffer(dsi, cmds->payload, len);
-		else
-			mipi_dsi_generic_write(dsi, cmds->payload, len);
-
+		/* HS03 code for SL6215DEV-3752 by LiChao at 20211127 start */
+		if((noise_val != 0) && (is_init_code == 1) && (cmds->payload[0] == 0xF6)) {
+			DRM_INFO("LCM Set REG %x from %x to %x\n", cmds->payload[0], cmds->payload[1], noise_val);
+			noise_payload[1] = noise_val;
+			if (panel->info.use_dcs) {
+				mipi_dsi_dcs_write_buffer(dsi, (const u8 *)noise_payload, len);
+			} else {
+				mipi_dsi_generic_write(dsi, (const u8 *)noise_payload, len);
+			}
+		} else {
+			if (panel->info.use_dcs) {
+				mipi_dsi_dcs_write_buffer(dsi, cmds->payload, len);
+			} else {
+				mipi_dsi_generic_write(dsi, cmds->payload, len);
+			}
+		}
+		/* HS03 code for SL6215DEV-3752 by LiChao at 20211127 end */
 		if (cmds->wait)
 			mdelay(cmds->wait);
 		cmds = (const struct dsi_cmd_desc *)(cmds->payload + len);
@@ -80,37 +170,7 @@ static int sprd_panel_send_cmds(struct mipi_dsi_device *dsi,
 
 	return 0;
 }
-//+bug P220705-06311 ,pengzhenhua1.wt,modify,20220725,DPU underflow
-static int sprd_panel_dfs_control(int lcdon_en)
-{
-	char *LCDON  = "lcdon";
-	char *LCDOFF = "lcdoff";
-	int err;
 
-	if(lcdon_en)
-	{
-		DRM_INFO("%s() lcdon\n", __func__);
-		err = scene_dfs_request(LCDON);
-		if (err)
-			DRM_ERROR("scene exit fail: %d\n", err);
-		err = scene_exit(LCDOFF); 
-		if (err)
-			DRM_ERROR("scene exit fail: %d\n", err);
-	}
-	else
-	{
-		DRM_INFO("%s() lcdoff\n", __func__);
-		err = scene_dfs_request(LCDOFF);
-		if (err)
-			DRM_ERROR("scene exit fail: %d\n", err);
-		err = scene_exit(LCDON); 
-		if (err)
-			DRM_ERROR("scene exit fail: %d\n", err);
-	}
-	return 0;
-}
-//-bug P220705-06311 ,pengzhenhua1.wt,modify,20220725,DPU underflow
-int tp_gesture_flag = 0;
 static int sprd_panel_unprepare(struct drm_panel *p)
 {
 	struct sprd_panel *panel = to_sprd_panel(p);
@@ -118,21 +178,18 @@ static int sprd_panel_unprepare(struct drm_panel *p)
 	int items, i;
 
 	DRM_INFO("%s()\n", __func__);
-//+Bug760817, pengzhenhua1.wt, add, 20220525, lcd bringup
-	if (tp_gesture_flag == 1){
-		DRM_INFO("%s: tp_gesture_flag =%d \n",__func__,tp_gesture_flag);
-	} else {
-		DRM_INFO("%s: tp_gesture_flag =%d \n",__func__,tp_gesture_flag);
-		if (panel->info.avee_gpio) {
-			gpiod_direction_output(panel->info.avee_gpio, 0);
-			mdelay(5);
-		}
 
-		if (panel->info.avdd_gpio) {
-			gpiod_direction_output(panel->info.avdd_gpio, 0);
-			mdelay(5);
-		}
-//-Bug760817, pengzhenhua1.wt, add, 20220525, lcd bringup
+	/*HS03 code for SR-SL6215-01-82 by LiChao at 20210809 start*/
+	/*Tab A8 code for AX6300DEV-3002 by huangzhongjie at 20211111 start*/
+	if (tp_gesture != 0 && !panel->esd_flag) {
+	/*Tab A8 code for AX6300DEV-3002 by huangzhongjie at 20211111 end*/
+		DRM_INFO("%s() Enter TP gesture mode(%d),keep power\n", __func__, tp_gesture);
+		return 0;
+	}
+	/*HS03 code for SR-SL6215-01-82 by LiChao at 20210809 end*/
+	/*HS03 code for SR-SL6215-01-118 by LiChao at 20210830 start*/
+	if (panel->info.power_off_sequence == 1){
+		DRM_INFO("HS03 Set lcd reset behind avdd\n");
 		if (panel->info.reset_gpio) {
 			items = panel->info.rst_off_seq.items;
 			timing = panel->info.rst_off_seq.timing;
@@ -142,18 +199,36 @@ static int sprd_panel_unprepare(struct drm_panel *p)
 				mdelay(timing[i].delay);
 			}
 		}
+	/*Tab A8 code for AX6300DEV-787 by fengzhigang at 20211020 start*/
+	} else if (panel->info.reset_force_pull_low == 1) {
+		if (panel->info.reset_gpio) {
+			gpiod_direction_output(panel->info.reset_gpio, 0);
+			mdelay(panel->info.reset_delay_vspn_ms);
+		}
 	}
-//+Bug760817, pengzhenhua1.wt, del, 20220525, lcd bringup
-/*	if (panel->info.avee_gpio) {
+	/*Tab A8 code for AX6300DEV-787 by fengzhigang at 20211020 end*/
+	/*HS03 code for SR-SL6215-01-118 by LiChao at 20210830 end*/
+
+	/* HS03 code for SL6215DEV-1777 by LiChao at 20210916 start */
+	if (panel->info.avee_gpio) {
 		gpiod_direction_output(panel->info.avee_gpio, 0);
-		mdelay(panel->info.power_gpio_delay);
+		if (panel->info.power_vsn_off_delay) {
+			mdelay(panel->info.power_vsn_off_delay);
+		} else {
+			mdelay(panel->info.power_gpio_delay);
+		}
 	}
 
 	if (panel->info.avdd_gpio) {
 		gpiod_direction_output(panel->info.avdd_gpio, 0);
-		mdelay(5);
-	}*/
-//-Bug760817, pengzhenhua1.wt, del, 20220525, lcd bringup
+		if (panel->info.power_vsp_off_delay) {
+			mdelay(panel->info.power_vsp_off_delay);
+		} else {
+			mdelay(5);
+		}
+	}
+	/* HS03 code for SL6215DEV-1777 by LiChao at 20210916 end */
+
 	regulator_disable(panel->supply);
 
 	return 0;
@@ -164,62 +239,84 @@ static int sprd_panel_prepare(struct drm_panel *p)
 	struct sprd_panel *panel = to_sprd_panel(p);
 	struct gpio_timing *timing;
 	int items, i, ret;
-	unsigned char read_byte = 0;	//Bug760817, pengzhenhua1.wt, add, 20220525, lcd bringup
 
-	DRM_INFO("%s()\n", __func__);
-	
-	sprd_panel_dfs_control(1);	//bug P220705-06311 ,pengzhenhua1.wt,modify,20220725,DPU underflow
-	
+	DRM_INFO("HS03 set panel power enter\n");
+
+	/*Tab A8 code for SR-AX6300-01-441 by huangzhongjie at 20211129 start*/
+	if (panel->info.reset_low_before_power_delay) {
+		gpiod_direction_output(panel->info.reset_gpio, 0);
+		mdelay(panel->info.reset_low_before_power_delay);
+	}
+	/*Tab A8 code for SR-AX6300-01-441 by huangzhongjie at 20211129 end*/
+
 	ret = regulator_enable(panel->supply);
 	if (ret < 0)
 		DRM_ERROR("enable lcd regulator failed\n");
+	/* HS03 code for SL6215DEV-1777 by LiChao at 20210916 start */
+	/*Tab A8 code for AX6300DEV-3002 by huangzhongjie at 20211111 start*/
+	/* HS03 code for SL6215TDEV-652 by gaoxue at 20221020 start */
+	if (tp_gesture == 0 || panel->esd_flag || panel->info.power_vsp_out) {
+	/* HS03 code for SL6215TDEV-652 by gaoxue at 20221020 end */
+	/*Tab A8 code for AX6300DEV-3002 by huangzhongjie at 20211111 end*/
+		if (panel->info.avdd_gpio) {
+			gpiod_direction_output(panel->info.avdd_gpio, 1);
+			if (panel->info.power_vsp_on_delay) {
+				mdelay(panel->info.power_vsp_on_delay);
+			} else {
+				mdelay(panel->info.power_gpio_delay);
+			}
+		}
 
-	if (panel->info.avdd_gpio) {
-		gpiod_direction_output(panel->info.avdd_gpio, 1);
-		lcm_i2c_write_bytes(POSCNTL, 0x14);	//Bug760817, pengzhenhua1.wt, add, 20220525, lcd bringup
-		mdelay(2);
-	}
-
-	if (panel->info.avee_gpio) {
-		gpiod_direction_output(panel->info.avee_gpio, 1);
-		lcm_i2c_write_bytes(NEGCNTL, 0x14);	//Bug760817, pengzhenhua1.wt, add, 20220525, lcd bringup
-		mdelay(12);
-	}
-//+Bug760817, pengzhenhua1.wt, add, 20220525, lcd bringup
-	/*
-	*Fixed hX83102E water ripple issue. Modify the value of
-	*register 0x03, change the current mode to 90mA, and
-	*increase the biasing chip register configuration
-	*to change the chip load capacity.
-	*/
-	if(!strcmp(Lcm_name, "lcd_hx83102e_lide_al_hsd_video_fhdp"))
-	{	
-		lcm_i2c_read_bytes(0x04, &read_byte);
-
-		if (read_byte == 0x03) {
-			lcm_i2c_write_bytes(CONTROL, 0x43);
-		} else {
-			lcm_i2c_write_bytes(CONTROL, 0x03);
-			lcm_i2c_write_bytes(0x61, 0x2C);
-			lcm_i2c_write_bytes(0x04, (read_byte | 0x08));
-
-			lcm_i2c_read_bytes(0x46, &read_byte);
-			lcm_i2c_write_bytes(0x46, (read_byte | 0x40));
-
-			lcm_i2c_write_bytes(0x61, 0x00);
+		if (panel->info.avee_gpio) {
+			gpiod_direction_output(panel->info.avee_gpio, 1);
+			if (panel->info.power_vsn_on_delay) {
+				mdelay(panel->info.power_vsn_on_delay);
+			} else {
+				mdelay(5);
+			}
 		}
 	}
-//-Bug760817, pengzhenhua1.wt, add, 20220525, lcd bringup
+	/* HS03 code for SL6215DEV-1777 by LiChao at 20210916 end */
+
+	/*HS03 code for SR-SL6215-01-118 by LiChao at 20210830 start*/
 	if (panel->info.reset_gpio) {
 		items = panel->info.rst_on_seq.items;
 		timing = panel->info.rst_on_seq.timing;
 		for (i = 0; i < items; i++) {
 			gpiod_direction_output(panel->info.reset_gpio,
 						timing[i].level);
+			/*Tab A8 code for AX6300DEV-1778 by suyurui at 2021/10/22 start*/
+#if defined (CONFIG_TARGET_UMS512_1H10) || defined (CONFIG_TARGET_UMS512_25C10)
+			if (i == 2) {
+				if (tp_is_used == HXCHIPSET) {
+					himax_resume_by_ddi();
+				}
+			}
+#endif
+			/*Tab A8 code for AX6300DEV-1778 by suyurui at 2021/10/22 end*/
 			mdelay(timing[i].delay);
+
+			if ((panel->info.ddi_need_tp_reset != 0) && (tp_gesture != 0) && (timing[i].level == 0)&& (panel->info.ddi_tp_reset_gpio > 0)){
+				//TODO: Set TP reset pin 0
+				if (gpio_is_valid(panel->info.ddi_tp_reset_gpio)){
+					gpio_set_value(panel->info.ddi_tp_reset_gpio, 0);
+				}
+			}
+
 		}
 	}
+	/*HS03 code for SR-SL6215-01-118 by LiChao at 20210830 end*/
+	/*HS03 code for SL6215DEV-3850 by zhoulingyun at 20211216 start*/
+	/*Tab A7 T618 code for SR-AX6189A-01-148 by suyurui at 2021/12/22 start*/
+#if defined (CONFIG_TARGET_UMS9230_4H10) || defined (CONFIG_TARGET_UMS512_1H10) || defined (CONFIG_TARGET_UMS512_25C10)
+	if (tp_is_used == NVT_TOUCH) {
+		nvt_resume_for_earlier();
+	}
+#endif
+	/*Tab A7 T618 code for SR-AX6189A-01-148 by suyurui at 2021/12/22 end*/
+	/*HS03 code for SL6215DEV-3850 by zhoulingyun at 20211216 end*/
 
+	DRM_INFO("HS03 set panel power exit\n");
 	return 0;
 }
 
@@ -254,8 +351,9 @@ void  sprd_panel_exit_doze(struct drm_panel *p)
 	sprd_panel_send_cmds(panel->slave,
 		panel->info.cmds[CMD_CODE_DOZE_OUT],
 		panel->info.cmds_len[CMD_CODE_DOZE_OUT]);
-
+	/*Tab A8 code for AX6300DEV-875 by fengzhigang at 20210926 start*/
 	if (panel->info.esd_conf.esd_check_en) {
+	/*Tab A8 code for AX6300DEV-875 by fengzhigang at 20210926 end*/
 		schedule_delayed_work(&panel->esd_work,
 				      msecs_to_jiffies(1000));
 		panel->esd_work_pending = true;
@@ -266,9 +364,15 @@ void  sprd_panel_exit_doze(struct drm_panel *p)
 
 static int sprd_panel_disable(struct drm_panel *p)
 {
+/*Tab A8_T code for P221008-02152 by zhawei at 2022/10/27 start*/
+#ifdef CONFIG_TARGET_UMS512_1H10
+	int err = 0;
+#endif
+/*Tab A8_T code for P221008-02152 by zhawei at 2022/10/27 end*/
 	struct sprd_panel *panel = to_sprd_panel(p);
-	DRM_INFO("%s()\n", __func__);
 
+	DRM_INFO("%s()\n", __func__);
+	/*Tab A8 code for AX6300DEV-875 by fengzhigang at 20210926 start*/
 	/*
 	 * FIXME:
 	 * The cancel work should be executed before DPU stop,
@@ -277,6 +381,7 @@ static int sprd_panel_disable(struct drm_panel *p)
 	 * CMD mode yet. Since there is no VBLANK timing for
 	 * LP cmd transmission.
 	 */
+	/*Tab A8 code for AX6300DEV-875 by fengzhigang at 20210926 end*/
 	if (panel->esd_work_pending) {
 		cancel_delayed_work_sync(&panel->esd_work);
 		panel->esd_work_pending = false;
@@ -289,49 +394,100 @@ static int sprd_panel_disable(struct drm_panel *p)
 		panel->backlight->props.state |= BL_CORE_FBBLANK;
 		backlight_update_status(panel->backlight);
 	}
-	if ((panel->info.cmds_len[CMD_CODE_DEEP_SLEEP_IN] != 0)
-			&& (tp_gesture_flag == 0)) {
-		sprd_panel_send_cmds(panel->slave,
-			panel->info.cmds[CMD_CODE_DEEP_SLEEP_IN],
-			panel->info.cmds_len[CMD_CODE_DEEP_SLEEP_IN]);
-
+	/*Tab A8 code for AX6300DEV-174 by fengzhigang at 20210907 start*/
+	if (panel->info.deep_sleep_flag == 1) {
+		/*Tab A8 code for AX6300DEV-3002 by huangzhongjie at 20211111 start*/
+		if (tp_gesture == 0 && !panel->esd_flag) {
+		/*Tab A8 code for AX6300DEV-3002 by huangzhongjie at 20211111 end*/
+			sprd_panel_send_cmds(panel->slave,
+			    		 panel->info.cmds[CMD_CODE_DEEP_SLEEP_IN],
+			    		 panel->info.cmds_len[CMD_CODE_DEEP_SLEEP_IN]);
+		} else {
+			sprd_panel_send_cmds(panel->slave,
+			    		 panel->info.cmds[CMD_CODE_SLEEP_IN],
+			    		 panel->info.cmds_len[CMD_CODE_SLEEP_IN]);
+		}
 	} else {
 		sprd_panel_send_cmds(panel->slave,
-			panel->info.cmds[CMD_CODE_SLEEP_IN],
-			panel->info.cmds_len[CMD_CODE_SLEEP_IN]);
+			    	 panel->info.cmds[CMD_CODE_SLEEP_IN],
+			    	 panel->info.cmds_len[CMD_CODE_SLEEP_IN]);
 	}
+	/*Tab A8 code for AX6300DEV-174 by fengzhigang at 20210907 end*/
 	panel->is_enabled = false;
+
+/*Tab A8_T code for P221008-02152 by zhawei at 2022/10/27 start*/
+#ifdef CONFIG_TARGET_UMS512_1H10
+	//DRM_INFO("scene ddr_lcdoff num:%d \n", err);
+	if (g_needed_loadon_ddr) {
+		err = scene_dfs_request((char *)ddr_lcdoff);
+		if (err) {
+			DRM_ERROR("scene lcd off enter fail:%d\n", err);
+		} else {
+			DRM_INFO("scene lcd off enter success\n");
+			scene_exit((char *)ddr_lcdon);
+		}
+	}
+#endif
+/*Tab A8_T code for P221008-02152 by zhawei at 2022/10/27 end*/
+
 	mutex_unlock(&panel_lock);
-	sprd_panel_dfs_control(0);	//bug P220705-06311 ,pengzhenhua1.wt,modify,20220725,DPU underflow
-//-Bug760817, pengzhenhua1.wt, add, 20220525, lcd bringup
+
 	return 0;
 }
 
 static int sprd_panel_enable(struct drm_panel *p)
 {
+/*Tab A8_T code for P221008-02152 by zhawei at 2022/10/27 start*/
+#ifdef CONFIG_TARGET_UMS512_1H10
+	int err = 0;
+#endif
+/*Tab A8_T code for P221008-02152 by zhawei at 2022/10/27 end*/
 	struct sprd_panel *panel = to_sprd_panel(p);
-	DRM_INFO("%s()\n", __func__);
+
+	DRM_INFO("HS03 set init code enter\n");
 
 	mutex_lock(&panel_lock);
+
+/*Tab A8_T code for P221008-02152 by zhawei at 2022/10/27 start*/
+#ifdef CONFIG_TARGET_UMS512_1H10
+	DRM_INFO("scene g_needed_loadon_ddr :%d \n", g_needed_loadon_ddr);
+	if (g_needed_loadon_ddr) {
+		err = scene_dfs_request((char *)ddr_lcdon);
+		if (err) {
+			DRM_ERROR("scene lcd on enter fail:%d\n", err);
+		} else {
+			DRM_INFO("scene lcd on enter success\n");
+			scene_exit((char *)ddr_lcdoff);
+		}
+	}
+#endif
+/*Tab A8_T code for P221008-02152 by zhawei at 2022/10/27 end*/
+
+	/* HS03 code for SL6215DEV-3752 by LiChao at 20211127 start */
+	is_init_code = 1;
 	sprd_panel_send_cmds(panel->slave,
 			     panel->info.cmds[CMD_CODE_INIT],
 			     panel->info.cmds_len[CMD_CODE_INIT]);
+	is_init_code = 0;
+	/* HS03 code for SL6215DEV-3752 by LiChao at 20211127 end */
 
 	if (panel->backlight) {
 		panel->backlight->props.power = FB_BLANK_UNBLANK;
 		panel->backlight->props.state &= ~BL_CORE_FBBLANK;
 		backlight_update_status(panel->backlight);
 	}
-
+	/*Tab A8 code for AX6300DEV-875 by fengzhigang at 20210926 start*/
 	if (panel->info.esd_conf.esd_check_en) {
 		schedule_delayed_work(&panel->esd_work,
 				      msecs_to_jiffies(1000));
 		panel->esd_work_pending = true;
 		panel->esd_work_backup = false;
+	/*Tab A8 code for AX6300DEV-875 by fengzhigang at 20210926 end*/
 	}
 
 	panel->is_enabled = true;
 	mutex_unlock(&panel_lock);
+	DRM_INFO("HS03 set init code exit\n");
 
 	return 0;
 }
@@ -403,6 +559,31 @@ static int sprd_panel_get_modes(struct drm_panel *p)
 
 	return mode_count;
 }
+/*Tab A8_T code for P221008-02152 by zhawei at 2022/10/27 start*/
+#ifdef CONFIG_TARGET_UMS512_1H10
+static int dfs_lcdon_load_thread(void *data) {
+	int err = 0;
+	while(1) {
+		mdelay(100);
+		err = get_scene_dfs_count(ddr_lcdon);
+		if (!err) {
+			DRM_INFO("scene lcd on count num:%d\n",err);
+			g_needed_loadon_ddr = 1;
+			err = scene_dfs_request((char *)ddr_lcdon);
+			if (err) {
+				DRM_ERROR("scene lcd on enter fail:%d\n", err);
+			} else {
+				DRM_INFO("scene lcd on enter success\n");
+				scene_exit((char *)ddr_lcdoff);
+			}
+			break;
+		}
+		break;
+	}
+	return 0;
+}
+#endif
+/*Tab A8_T code for P221008-02152 by zhawei at 2022/10/27 end*/
 
 static const struct drm_panel_funcs sprd_panel_funcs = {
 	.get_modes = sprd_panel_get_modes,
@@ -412,17 +593,32 @@ static const struct drm_panel_funcs sprd_panel_funcs = {
 	.unprepare = sprd_panel_unprepare,
 };
 
+/* HS03 code for SL6215DEV-185 by LiChao at 20210824 start */
 static int sprd_panel_esd_check(struct sprd_panel *panel)
 {
 	struct panel_info *info = &panel->info;
-	u8 read_val[4] = {0x00};
-	int i, j, last_rd_count = 0;
+	struct sprd_dsi *dsi;
+	/*Tab A8 code for AX6300DEV-875 by fengzhigang at 20210926 start*/
+	u8 read_val[16] = {0x00};
+	int i = 0;
+	int j = 0;
+	int last_rd_count = 0;
 
 	mutex_lock(&panel_lock);
 
 	if (!panel->base.connector ||
 	    !panel->base.connector->encoder ||
-	    !panel->base.connector->encoder->crtc) {
+	    !panel->base.connector->encoder->crtc ||
+	    (panel->base.connector->encoder->crtc->state &&
+	    !panel->base.connector->encoder->crtc->state->active)) {
+		mutex_unlock(&panel_lock);
+		DRM_INFO("skip esd during panel suspend\n");
+		return 0;
+	}
+
+	dsi = container_of(panel->base.connector, struct sprd_dsi, connector);
+	if (!dsi->ctx.is_inited) {
+		DRM_WARN("dsi is not initialized, skip esd check\n");
 		mutex_unlock(&panel_lock);
 		return 0;
 	}
@@ -435,43 +631,113 @@ static int sprd_panel_esd_check(struct sprd_panel *panel)
 
 	/* FIXME: we should enable HS cmd tx here */
 	for (i = 0; i < info->esd_conf.esd_check_reg_count; i++) {
-		mipi_dsi_set_maximum_return_packet_size(panel->slave,
-                                                        info->esd_conf.val_len_array[i]);
-		mipi_dsi_dcs_read(panel->slave, info->esd_conf.reg_seq[i],
-			  &read_val, info->esd_conf.val_len_array[i]);
-		for (j = 0; j < info->esd_conf.val_len_array[i]; j++) {
-			if (read_val[j] != info->esd_conf.val_seq[j + last_rd_count]) {
-				DRM_ERROR("esd check failed,read_reg = %02x read value = 0x%02x read_rd_count = %02x\n",info->esd_conf.reg_seq[i],
-						read_val,info->esd_conf.val_seq[j + last_rd_count]);
-				mutex_unlock(&panel_lock);
-				return -EINVAL;
+		/*Tab A8 code for AX6300DEV-3466 by huangzhongjie at 20211126 start*/
+		if (panel->info.esd_check_double_reg_mode == 1) {
+			sprd_panel_send_cmds(panel->slave,
+				panel->info.cmds[CMD_CODE_ESD_CHECK_ENABLE_CMD],
+				panel->info.cmds_len[CMD_CODE_ESD_CHECK_ENABLE_CMD]);
+			sprd_panel_send_cmds(panel->slave,
+				panel->info.cmds[CMD_CODE_ESD_CHECK_READ_MASTER_CMD],
+				panel->info.cmds_len[CMD_CODE_ESD_CHECK_READ_MASTER_CMD]);
+
+			mipi_dsi_set_maximum_return_packet_size(panel->slave,
+				info->esd_conf.val_len_array[i]);
+			mipi_dsi_dcs_read(panel->slave, info->esd_conf.reg_seq[i],
+				&read_val, info->esd_conf.val_len_array[i]);
+
+			sprd_panel_send_cmds(panel->slave,
+				panel->info.cmds[CMD_CODE_ESD_CHECK_RETURN_TO_NORMAL],
+				panel->info.cmds_len[CMD_CODE_ESD_CHECK_RETURN_TO_NORMAL]);
+
+			for (j = 0; j < info->esd_conf.val_len_array[i]; j++) {
+				if (read_val[j] != info->esd_conf.val_seq[j + last_rd_count]) {
+					DRM_ERROR("esd check failed, read master value 0x%02x != reg value 0x%02x\n",
+						read_val[j], info->esd_conf.val_seq[j + last_rd_count]);
+					mutex_unlock(&panel_lock);
+					return -EINVAL;
+				}
 			}
+
+			sprd_panel_send_cmds(panel->slave,
+				panel->info.cmds[CMD_CODE_ESD_CHECK_READ_SLAVE_CMD],
+				panel->info.cmds_len[CMD_CODE_ESD_CHECK_READ_SLAVE_CMD]);
+
+			mipi_dsi_set_maximum_return_packet_size(panel->slave,
+				info->esd_conf.val_len_array[i]);
+			mipi_dsi_dcs_read(panel->slave, info->esd_conf.reg_seq[i],
+				&read_val, info->esd_conf.val_len_array[i]);
+
+			sprd_panel_send_cmds(panel->slave,
+				panel->info.cmds[CMD_CODE_ESD_CHECK_RETURN_TO_NORMAL],
+				panel->info.cmds_len[CMD_CODE_ESD_CHECK_RETURN_TO_NORMAL]);
+			for (j = 0; j < info->esd_conf.val_len_array[i]; j++) {
+				if (read_val[j] != info->esd_conf.val_seq[j + last_rd_count]) {
+					DRM_ERROR("esd check failed, read slave value 0x%02x != reg value 0x%02x\n",
+						read_val[j], info->esd_conf.val_seq[j + last_rd_count]);
+					mutex_unlock(&panel_lock);
+					return -EINVAL;
+				}
+			}
+			last_rd_count += info->esd_conf.val_len_array[i];
+		} else {
+			mipi_dsi_set_maximum_return_packet_size(panel->slave,
+				info->esd_conf.val_len_array[i]);
+			mipi_dsi_dcs_read(panel->slave, info->esd_conf.reg_seq[i],
+				&read_val, info->esd_conf.val_len_array[i]);
+			for (j = 0; j < info->esd_conf.val_len_array[i]; j++) {
+				if (read_val[j] != info->esd_conf.val_seq[j + last_rd_count]) {
+					DRM_ERROR("esd check failed, read value 0x%02x != reg value 0x%02x\n",
+						read_val[j], info->esd_conf.val_seq[j + last_rd_count]);
+					mutex_unlock(&panel_lock);
+					return -EINVAL;
+				}
+			}
+			last_rd_count += info->esd_conf.val_len_array[i];
 		}
-		last_rd_count += info->esd_conf.val_len_array[i];
+		/*Tab A8 code for AX6300DEV-3466 by huangzhongjie at 20211126 end*/
 	}
+	/*Tab A8 code for AX6300DEV-875 by fengzhigang at 20210926 end*/
 
 	mutex_unlock(&panel_lock);
 
 	return 0;
 }
+/* HS03 code for SL6215DEV-185 by LiChao at 20210824 end */
 
+/* HS03 code for SL6215DEV-185 by LiChao at 20210824 start */
 static int sprd_panel_te_check(struct sprd_panel *panel)
 {
 	static int te_wq_inited;
 	struct sprd_dpu *dpu;
+	struct sprd_dsi *dsi;
 	int ret;
 	bool irq_occur = false;
 
 	mutex_lock(&panel_lock);
+
 	if (!panel->base.connector ||
 	    !panel->base.connector->encoder ||
-	    !panel->base.connector->encoder->crtc) {
+	    !panel->base.connector->encoder->crtc ||
+	    (panel->base.connector->encoder->crtc->state &&
+	    !panel->base.connector->encoder->crtc->state->active)) {
+	/*Tab A8 code for AX6300DEV-875 by fengzhigang at 20210926 start*/
 		mutex_unlock(&panel_lock);
+		DRM_INFO("skip esd during panel suspend\n");
+		return 0;
+	}
+
+	dsi = container_of(panel->base.connector, struct sprd_dsi, connector);
+	if (!dsi->ctx.is_inited) {
+		DRM_WARN("dsi is not initialized，skip esd check\n");
+		/* Tab A8 code for AX6300U-83 by tangzhen at 20231019 start */
+		mutex_unlock(&panel_lock);
+		/* Tab A8 code for AX6300U-83 by tangzhen at 20231019 end */
 		return 0;
 	}
 
 	if (!panel->is_enabled) {
 		DRM_INFO("panel is not enabled, skip esd check\n");
+	/*Tab A8 code for AX6300DEV-875 by fengzhigang at 20210926 end*/
 		mutex_unlock(&panel_lock);
 		return 0;
 	}
@@ -523,7 +789,9 @@ static int sprd_panel_te_check(struct sprd_panel *panel)
 
 	return ret < 0 ? ret : 0;
 }
+/* HS03 code for SL6215DEV-185 by LiChao at 20210824 start */
 
+/*Tab A8 code for AX6300DEV-875 by fengzhigang at 20210926 start*/
 static int sprd_panel_mix_check(struct sprd_panel *panel)
 {
 	int ret;
@@ -542,57 +810,32 @@ static int sprd_panel_mix_check(struct sprd_panel *panel)
 
 	return 0;
 }
-//+Bug760817, pengzhenhua1.wt, add, 20220525, lcd bringup
-static void sprd_panel_switch_master(struct sprd_panel *panel)
-{
-	int rc = 0 ;
-	mutex_lock(&panel_lock);
-	rc = sprd_panel_send_cmds(panel->slave,
-			     panel->info.cmds[CMD_CODE_ESD_MASTER],
-			     panel->info.cmds_len[CMD_CODE_ESD_MASTER]);
-	if (rc) {
-		DRM_ERROR("failed to send sprd_panel_master cmds, rc=%d\n",rc);
-	}
-	mutex_unlock(&panel_lock);
-}
-static void sprd_panel_switch_slave(struct sprd_panel *panel)
-{
-	int rc = 0;
-	mutex_lock(&panel_lock);
-	rc = sprd_panel_send_cmds(panel->slave,
-		panel->info.cmds[CMD_CODE_ESD_SLAVE],
-		panel->info.cmds_len[CMD_CODE_ESD_SLAVE]);
-	if (rc) {
-		DRM_ERROR("failed to send sprd_panel_slave cmds,rc=%d\n", rc);
-	}
-	mutex_unlock(&panel_lock);
-}
-//-Bug760817, pengzhenhua1.wt, add, 20220525, lcd bringup
+/*Tab A8 code for AX6300DEV-875 by fengzhigang at 20210926 end*/
+
 static void sprd_panel_esd_work_func(struct work_struct *work)
 {
 	struct sprd_panel *panel = container_of(work, struct sprd_panel,
 						esd_work.work);
 	struct panel_info *info = &panel->info;
 	int ret;
-//+Bug760817, pengzhenhua1.wt, add, 20220525, lcd bringup
-	if (info->esd_conf.esd_check_mode == ESD_MODE_REG_CHECK){
-		if(!strcmp(Lcm_name, "lcd_nt36523b_lce_panda_video_fhdp"))	
-		{
-			sprd_panel_switch_master(panel);
-		}
+
+	/*Tab A8 code for AX6300DEV-875 by fengzhigang at 20210926 start*/
+	if (info->esd_conf.esd_check_mode == ESD_MODE_REG_CHECK) {
 		ret = sprd_panel_esd_check(panel);
-		if(!strcmp(Lcm_name, "lcd_nt36523b_lce_panda_video_fhdp"))	
-		{	
-			sprd_panel_switch_slave(panel);
-			ret |= sprd_panel_esd_check(panel);
-		}
-//-Bug760817, pengzhenhua1.wt, add, 20220525, lcd bringup		
-	}else if (info->esd_conf.esd_check_mode == ESD_MODE_TE_CHECK)
+	} else if (info->esd_conf.esd_check_mode == ESD_MODE_TE_CHECK) {
 		ret = sprd_panel_te_check(panel);
-	else if (info->esd_conf.esd_check_mode == ESD_MODE_MIX_CHECK)
+/* HS03 code for SR-SL6215-01-1148 by wenghailong at 20220421 start */
+#ifdef CONFIG_TARGET_UMS9230_4H10
+		if (gcore_tp_esd_fail) {
+			ret = -1;
+		}
+#endif
+/* HS03 code for SR-SL6215-01-1148 by wenghailong at 20220421 end */
+	} else if (info->esd_conf.esd_check_mode == ESD_MODE_MIX_CHECK) {
 		ret = sprd_panel_mix_check(panel);
-	else {
+	} else {
 		DRM_ERROR("unknown esd check mode:%d\n", info->esd_conf.esd_check_mode);
+	/*Tab A8 code for AX6300DEV-875 by fengzhigang at 20210926 end*/
 		return;
 	}
 
@@ -607,32 +850,21 @@ static void sprd_panel_esd_work_func(struct work_struct *work)
 		if (!encoder->crtc || (encoder->crtc->state &&
 		    !encoder->crtc->state->active)) {
 			DRM_INFO("skip esd recovery during panel suspend\n");
+			/*Tab A8 code for AX6300DEV-875 by fengzhigang at 20210926 start*/
 			panel->esd_work_backup = true;
+			/*Tab A8 code for AX6300DEV-875 by fengzhigang at 20210926 end*/
 			return;
 		}
-
 		DRM_INFO("====== esd recovery start ========\n");
+		/*Tab A8 code for AX6300DEV-3529 by chenpengbo at 20211204 start*/
+		panel->esd_flag = true;
+		/*Tab A8 code for AX6300DEV-3529 by chenpengbo at 20211204 end*/
 		funcs->disable(encoder);
-		//+Bug760817, pengzhenhua1.wt, add, 20220718, lcd bringup
-		if(!strcmp(Lcm_name, "lcd_hx83102e_lide_al_hsd_video_fhdp"))
-		{
-			DRM_INFO("====== esd recovery lcd_hx83102e reset&vddio down========\n");
-			if (panel->info.reset_gpio) {
-				gpiod_direction_output(panel->info.reset_gpio,0);
-				mdelay(5);
-				DRM_INFO("====== esd recovery lcd_hx83102e reset down success ========\n");
-			}
-			if (panel->info.iovdd_en_gpio) {
-				gpiod_direction_output(panel->info.iovdd_en_gpio, 0);
-				mdelay(50);
-				DRM_INFO("====== esd recovery lcd_hx83102e iovdd down success ========\n");
-				gpiod_direction_output(panel->info.iovdd_en_gpio, 1);
-				mdelay(1);
-				DRM_INFO("====== esd recovery lcd_hx83102e iovdd up success ========\n");
-			}
-		}
-		//-Bug760817, pengzhenhua1.wt, add, 20220718, lcd bringup
+		/*Tab A8 code for AX6300DEV-3002 by huangzhongjie at 20211110 start*/
+		mdelay(100);
+		/*Tab A8 code for AX6300DEV-3002 by huangzhongjie at 20211110 end*/
 		funcs->enable(encoder);
+
 		if (panel->oled_bdev) {
 			DRM_INFO("====== recovery oled backlight ========\n");
 			if (panel->oled_bdev->props.brightness) {
@@ -642,14 +874,20 @@ static void sprd_panel_esd_work_func(struct work_struct *work)
 				sprd_oled_set_brightness(panel->oled_bdev);
 			}
 		}
-
-		if (!panel->esd_work_pending && panel->is_enabled)
+		/*Tab A8 code for AX6300DEV-875 by fengzhigang at 20210926 start*/
+		if (!panel->esd_work_pending && panel->is_enabled) {
 			schedule_delayed_work(&panel->esd_work,
 					msecs_to_jiffies(info->esd_conf.esd_check_period));
+		}
+		/*Tab A8 code for AX6300DEV-3002 by huangzhongjie at 20211111 start*/
+		panel->esd_flag = false;
+		/*Tab A8 code for AX6300DEV-3002 by huangzhongjie at 20211111 start*/
 		DRM_INFO("======= esd recovery end =========\n");
-	} else
+	} else {
 		schedule_delayed_work(&panel->esd_work,
 			msecs_to_jiffies(info->esd_conf.esd_check_period));
+	}
+		/*Tab A8 code for AX6300DEV-875 by fengzhigang at 20210926 end*/
 }
 
 static int sprd_panel_gpio_request(struct device *dev,
@@ -672,13 +910,7 @@ static int sprd_panel_gpio_request(struct device *dev,
 	if (IS_ERR_OR_NULL(panel->info.reset_gpio))
 		DRM_WARN("can't get panel reset gpio: %ld\n",
 				 PTR_ERR(panel->info.reset_gpio));
-//+Bug760817, pengzhenhua1.wt, add, 20220718, lcd bringup	
-	panel->info.iovdd_en_gpio = devm_gpiod_get_optional(dev,
-					"iovdd", GPIOD_ASIS);
-	if (IS_ERR_OR_NULL(panel->info.iovdd_en_gpio))
-		DRM_WARN("can't get panel iovdd gpio: %ld\n",
-				 PTR_ERR(panel->info.iovdd_en_gpio));
-//-Bug760817, pengzhenhua1.wt, add, 20220718, lcd bringup				 
+
 	return 0;
 }
 
@@ -816,8 +1048,14 @@ static int of_parse_oled_cmds(struct sprd_oled *oled,
 	return 0;
 }
 
-static int sprd_oled_set_brightness(struct backlight_device *bdev)
+int sprd_oled_set_brightness(struct backlight_device *bdev)
 {
+/*Tab A8_T code for P221008-02152 by zhawei at 2022/10/27 start*/
+#ifdef CONFIG_TARGET_UMS512_1H10
+	struct task_struct *tsk_st ;
+#endif
+/*Tab A8_T code for P221008-02152 by zhawei at 2022/10/27 end*/
+
 	int brightness;
 	struct sprd_oled *oled = bl_get_data(bdev);
 	struct sprd_panel *panel = oled->panel;
@@ -837,6 +1075,14 @@ static int sprd_oled_set_brightness(struct backlight_device *bdev)
 			     panel->info.cmds[CMD_OLED_REG_LOCK],
 			     panel->info.cmds_len[CMD_OLED_REG_LOCK]);
 
+	/*Tab A8 code for SR-AX6300-01-1079 by hehaoran at 20211001 start*/
+	if (brightness == 0) {
+		sprd_panel_send_cmds(panel->slave,
+				     panel->info.cmds[CMD_CODE_PWM_DIMING_OFF],
+			             panel->info.cmds_len[CMD_CODE_PWM_DIMING_OFF]);
+	}
+	/*Tab A8 code for SR-AX6300-01-1079 by hehaoran at 20211001 end*/
+
 	if (oled->cmds_total == 1) {
 		if (oled->cmds[0]->wc_l == 3) {
 			oled->cmds[0]->payload[1] = brightness >> 8;
@@ -847,19 +1093,28 @@ static int sprd_oled_set_brightness(struct backlight_device *bdev)
 		sprd_panel_send_cmds(panel->slave,
 			     oled->cmds[0],
 			     oled->cmd_len);
-	} else {
-//+Bug760817, pengzhenhua1.wt, add, 20220525, lcd bringup	
-		if (brightness >= oled->cmds_total)
-			brightness = oled->cmds_total - 1;
-//-Bug760817, pengzhenhua1.wt, add, 20220525, lcd bringup
+	} else
 		sprd_panel_send_cmds(panel->slave,
 			     oled->cmds[brightness],
 			     oled->cmd_len);
-	}
 
 	sprd_panel_send_cmds(panel->slave,
 			     panel->info.cmds[CMD_OLED_REG_UNLOCK],
 			     panel->info.cmds_len[CMD_OLED_REG_UNLOCK]);
+
+/*Tab A8_T code for P221008-02152 by zhawei at 2022/10/27 start*/
+#ifdef CONFIG_TARGET_UMS512_1H10
+	if (!g_is_ddr_loadon) {
+		// struct task_struct *tsk_st =
+		tsk_st = kthread_run(dfs_lcdon_load_thread, NULL,"panel_lcdon_freq_load");
+		if (IS_ERR(tsk_st)) {
+			PTR_ERR(tsk_st);
+			DRM_ERROR("create load lcdon freq thread failed\n");
+		}
+		g_is_ddr_loadon++;
+	}
+#endif
+/*Tab A8_T code for P221008-02152 by zhawei at 2022/10/27 end*/
 
 	mutex_unlock(&panel_lock);
 
@@ -997,7 +1252,11 @@ int sprd_panel_parse_lcddtb(struct device_node *lcd_node,
 {
 	u32 val;
 	struct panel_info *info = &panel->info;
-	int bytes, rc, i, ret;
+	/*Tab A8 code for AX6300DEV-875 by fengzhigang at 20210926 start*/
+	int bytes = 0;
+	int rc = 0;
+	int i = 0;
+	int ret = 0;
 	const void *p;
 	const char *str;
 
@@ -1063,46 +1322,100 @@ int sprd_panel_parse_lcddtb(struct device_node *lcd_node,
 		info->mode.height_mm = 121;
 
 	rc = of_property_read_u32(lcd_node, "sprd,esd-check-enable", &val);
-	if (!rc)
+	if (!rc) {
 		info->esd_conf.esd_check_en = val;
+	}
 
 	rc = of_property_read_u32(lcd_node, "sprd,esd-check-mode", &val);
-	if (!rc)
+	if (!rc) {
 		info->esd_conf.esd_check_mode = val;
-	else
+	} else {
 		info->esd_conf.esd_check_mode = 1;
+	}
 
 	rc = of_property_read_u32(lcd_node, "sprd,esd-check-period", &val);
-	if (!rc)
+	if (!rc) {
 		info->esd_conf.esd_check_period = val;
-	else
+	} else {
 		info->esd_conf.esd_check_period = 1000;
+	}
 
 	rc = of_property_read_u32(lcd_node, "sprd,esd-check-reg-count", &val);
-	if (!rc)
+	if (!rc) {
 		info->esd_conf.esd_check_reg_count = val;
+	} else {
+		info->esd_conf.esd_check_reg_count = 1;
+	}
 
+	/*Tab A8 code for by huangzhongjie at 20211126 start*/
+	rc = of_property_read_u32(lcd_node, "sprd,esd-check-double-reg-mode", &val);
+	if (!rc) {
+		info->esd_check_double_reg_mode = val;
+	} else {
+		info->esd_check_double_reg_mode = 0;
+	}
+
+	if (panel->info.esd_check_double_reg_mode) {
+		p = of_get_property(lcd_node, "sprd,esd-check-enable-cmd", &bytes);
+		if (p) {
+			info->cmds[CMD_CODE_ESD_CHECK_ENABLE_CMD] = p;
+			info->cmds_len[CMD_CODE_ESD_CHECK_ENABLE_CMD] = bytes;
+		} else {
+			DRM_ERROR("can't find sprd,esd-check-enable-cmd property\n");
+		}
+
+		p = of_get_property(lcd_node, "sprd,esd-check-read-master-cmd", &bytes);
+		if (p) {
+			info->cmds[CMD_CODE_ESD_CHECK_READ_MASTER_CMD] = p;
+			info->cmds_len[CMD_CODE_ESD_CHECK_READ_MASTER_CMD] = bytes;
+		} else {
+			DRM_ERROR("can't find sprd,esd-check-read-master-cmd property\n");
+		}
+
+		p = of_get_property(lcd_node, "sprd,esd-check-read-salve-cmd", &bytes);
+		if (p) {
+			info->cmds[CMD_CODE_ESD_CHECK_READ_SLAVE_CMD] = p;
+			info->cmds_len[CMD_CODE_ESD_CHECK_READ_SLAVE_CMD] = bytes;
+		} else {
+			DRM_ERROR("can't find sprd,esd-check-read-salve-cmd property\n");
+		}
+
+		p = of_get_property(lcd_node, "sprd,esd-check-return-to-normal-cmd", &bytes);
+		if (p) {
+			info->cmds[CMD_CODE_ESD_CHECK_RETURN_TO_NORMAL] = p;
+			info->cmds_len[CMD_CODE_ESD_CHECK_RETURN_TO_NORMAL] = bytes;
+		} else {
+			DRM_ERROR("can't find sprd,esd-check-return-to-normal-cmd property\n");
+		}
+	}
+	/*Tab A8 code for by huangzhongjie at 20211126 end*/
+
+	/* HS03 code for SR-SL6215-01-124 by LiChao at 20210907 start */
 	if (info->esd_conf.esd_check_reg_count) {
-		info->esd_conf.reg_seq = kzalloc(info->esd_conf.esd_check_reg_count, GFP_KERNEL);
+		info->esd_conf.reg_seq = kzalloc(((info->esd_conf.esd_check_reg_count + 1) * 4), GFP_KERNEL);
 		rc = of_property_read_u8_array(lcd_node, "sprd,esd-check-register",
 				info->esd_conf.reg_seq, info->esd_conf.esd_check_reg_count);
-		if (rc)
+		if (rc) {
 			ret = -EINVAL;
+		}
 
-		info->esd_conf.val_len_array = kzalloc(sizeof(uint32_t) * info->esd_conf.esd_check_reg_count,
-                                                       GFP_KERNEL);
+		info->esd_conf.val_len_array = kzalloc(((info->esd_conf.esd_check_reg_count + 1) * 4),
+                                                        GFP_KERNEL);
 		rc = of_property_read_u32_array(lcd_node, "sprd,esd-check-value-len",
 				info->esd_conf.val_len_array, info->esd_conf.esd_check_reg_count);
-		for (i = 0; i < info->esd_conf.esd_check_reg_count; i++)
-			info->esd_conf.total_esd_val_count += info->esd_conf.val_len_array[i];
-		if (rc)
+		if (rc) {
 			ret = -EINVAL;
+		}
+		for (i = 0; i < info->esd_conf.esd_check_reg_count; i++) {
+			info->esd_conf.total_esd_val_count += info->esd_conf.val_len_array[i];
+		}
 
-		info->esd_conf.val_seq = kzalloc(sizeof(uint8_t) * info->esd_conf.total_esd_val_count, GFP_KERNEL);
+		info->esd_conf.val_seq = kzalloc(((info->esd_conf.total_esd_val_count + 1) * 4), GFP_KERNEL);
 		rc = of_property_read_u8_array(lcd_node, "sprd,esd-check-value",
 				info->esd_conf.val_seq, info->esd_conf.total_esd_val_count);
-		if (rc)
+		if (rc) {
 			ret = -EINVAL;
+		}
 
 		if (ret) {
 			info->esd_conf.reg_seq[0] = 0x0a;
@@ -1111,12 +1424,89 @@ int sprd_panel_parse_lcddtb(struct device_node *lcd_node,
 			info->esd_conf.total_esd_val_count = 1;
 		}
 	}
+	/*Tab A8 code for AX6300DEV-875 by fengzhigang at 20210926 end*/
+	/* HS03 code for SR-SL6215-01-124 by LiChao at 20210907 end */
+
+	/*Tab A8 code for SR-AX6300-01-441 by huangzhongjie at 20211129 start*/
+	rc = of_property_read_u32(lcd_node, "sprd,reset-low-before-power-delay", &val);
+	if (!rc) {
+		info->reset_low_before_power_delay = val;
+	} else {
+		info->reset_low_before_power_delay = 0;
+	}
+	/*Tab A8 code for SR-AX6300-01-441 by huangzhongjie at 20211129 end*/
+
+	/* HS03 code for SL6215TDEV-652 by gaoxue at 20221020 start */
+	rc = of_property_read_u32(lcd_node, "sprd,power-vsp-out", &val);
+	if (!rc) {
+		info->power_vsp_out = val;
+		DRM_INFO("HS03 get power_vsp_out%d\n", info->power_vsp_out);
+	} else {
+		info->power_vsp_out = 0;
+	}
+	/* HS03 code for SL6215TDEV-652 by gaoxue at 20221020 end */
+
+	/* HS03 code for SL6215DEV-1777 by LiChao at 20210916 start */
+	rc = of_property_read_u32(lcd_node, "sprd,power-vsp-on-delay", &val);
+	if (!rc) {
+		info->power_vsp_on_delay = val;
+	} else {
+		info->power_vsp_on_delay = 0;
+	}
+
+	rc = of_property_read_u32(lcd_node, "sprd,power-vsn-on-delay", &val);
+	if (!rc) {
+		info->power_vsn_on_delay = val;
+	} else {
+		info->power_vsn_on_delay = 0;
+	}
+
+	rc = of_property_read_u32(lcd_node, "sprd,power-vsp-off-delay", &val);
+	if (!rc) {
+		info->power_vsp_off_delay = val;
+	} else {
+		info->power_vsp_off_delay = 0;
+	}
+
+	rc = of_property_read_u32(lcd_node, "sprd,power-vsn-off-delay", &val);
+	if (!rc) {
+		info->power_vsn_off_delay = val;
+	} else {
+		info->power_vsn_off_delay = 0;
+	}
+	/* HS03 code for SL6215DEV-1777 by LiChao at 20210916 end */
 
 	rc = of_property_read_u32(lcd_node, "sprd,power-gpio-delay", &val);
 	if (!rc)
 		info->power_gpio_delay = val;
 	else
 		info->power_gpio_delay = 5;
+
+	/*HS03 code for SR-SL6215-01-118 by LiChao at 20210830 start*/
+	rc = of_property_read_u32(lcd_node, "sprd,power-off-sequence", &val);
+	if (!rc){
+		info->power_off_sequence = val;
+		DRM_INFO("HS03 get power_off_sequence %d\n", info->power_off_sequence);
+	} else {
+		info->power_off_sequence = 0;
+	}
+
+	rc = of_property_read_u32(lcd_node, "sprd,ddi-need-tp-reset", &val);
+	if (!rc){
+		info->ddi_need_tp_reset = val;
+		DRM_INFO("HS03 get ddi_need_tp_reset %d\n", info->ddi_need_tp_reset);
+	} else {
+		info->ddi_need_tp_reset = 0;
+	}
+
+	rc = of_property_read_u32(lcd_node, "sprd,ddi-tp-reset-gpio", &val);
+	if (!rc){
+		info->ddi_tp_reset_gpio = val;
+		DRM_INFO("HS03 get ddi-tp-reset-gpio %d\n", info->ddi_need_tp_reset);
+	} else {
+		info->ddi_tp_reset_gpio = 0;
+	}
+	/*HS03 code for SR-SL6215-01-118 by LiChao at 20210830 end*/
 
 	if (of_property_read_bool(lcd_node, "sprd,use-dcs-write"))
 		info->use_dcs = true;
@@ -1141,33 +1531,46 @@ int sprd_panel_parse_lcddtb(struct device_node *lcd_node,
 	} else
 		DRM_ERROR("can't find sprd,sleep-in-command property\n");
 
+	/*Tab A8 code for SR-AX6300-01-1079 by hehaoran at 20211001 start*/
+	p = of_get_property(lcd_node, "sprd,pwm-diming-off-command", &bytes);
+	if (p) {
+		info->cmds[CMD_CODE_PWM_DIMING_OFF] = p;
+		info->cmds_len[CMD_CODE_PWM_DIMING_OFF] = bytes;
+	} else {
+		DRM_ERROR("can't find sprd,pwm-diming-off-command property\n");
+        }
+	/*Tab A8 code for SR-AX6300-01-1079 by hehaoran at 20211001 end*/
+
+	/*Tab A8 code for AX6300DEV-174 by fengzhigang at 20210907 start*/
 	p = of_get_property(lcd_node, "sprd,deep-sleep-in-command", &bytes);
 	if (p) {
 		info->cmds[CMD_CODE_DEEP_SLEEP_IN] = p;
 		info->cmds_len[CMD_CODE_DEEP_SLEEP_IN] = bytes;
 	} else
 		DRM_ERROR("can't find sprd,deep-sleep-in-command property\n");
-
+	rc = of_property_read_u32(lcd_node, "sprd,deep-sleep-in", &val);
+	if (!rc) {
+		info->deep_sleep_flag = val;
+	} else {
+		info->deep_sleep_flag = 0;
+		DRM_ERROR("can't find sprd,deep-sleep-in property\n");
+	}
+	/*Tab A8 code for AX6300DEV-174 by fengzhigang at 20210907 end*/
+	/*Tab A8 code for AX6300DEV-787 by fengzhigang at 20211020 start*/
+	rc = of_property_read_u32(panel->info.of_node, "sprd,reset-delay-vspn-ms", &val);
+	if (!rc) {
+		panel->info.reset_delay_vspn_ms = val;
+	} else {
+		panel->info.reset_delay_vspn_ms = 5;
+		DRM_ERROR("can't find sprd,reset-delay-vspn-ms property\n");
+	}
+	/*Tab A8 code for AX6300DEV-787 by fengzhigang at 20211020 end*/
 	p = of_get_property(lcd_node, "sprd,sleep-out-command", &bytes);
 	if (p) {
 		info->cmds[CMD_CODE_SLEEP_OUT] = p;
 		info->cmds_len[CMD_CODE_SLEEP_OUT] = bytes;
 	} else
 		DRM_ERROR("can't find sprd,sleep-out-command property\n");
-
-	p = of_get_property(lcd_node, "sprd,esd-master-command", &bytes);
-	if (p) {
-		info->cmds[CMD_CODE_ESD_MASTER] = p;
-		info->cmds_len[CMD_CODE_ESD_MASTER] = bytes;
-	} else
-		DRM_ERROR("can't find sprd,esd-master-command property\n");
-
-	p = of_get_property(lcd_node, "sprd,esd-slave-command", &bytes);
-	if (p) {
-		info->cmds[CMD_CODE_ESD_SLAVE] = p;
-		info->cmds_len[CMD_CODE_ESD_SLAVE] = bytes;
-	} else
-		DRM_ERROR("can't find sprd,esd-slave-command property\n");
 
 	p = of_get_property(lcd_node, "sprd,doze-in-command", &bytes);
 	if (p) {
@@ -1231,6 +1634,33 @@ static int sprd_panel_device_create(struct device *parent,
 
 	return device_register(&panel->dev);
 }
+
+static int sprd_panel_panic_event(struct notifier_block *self, unsigned long val, void *reason)
+{
+	struct sprd_panel *panel = container_of(self, struct sprd_panel, panic_nb);
+
+	/*HS03 code for  P221121-04171 by zhawei at 2022/11/23 start*/
+	if (!panel->is_enabled) {
+		DRM_ERROR("panel is not enabled, skip panic event.\n");
+		return 0;
+	}
+	/*HS03 code for  P221121-04171 by zhawei at 2022/11/23 end*/
+
+	mutex_lock(&panel_lock);
+	sprd_panel_send_cmds(panel->slave,
+			     panel->info.cmds[CMD_CODE_SLEEP_IN],
+			     panel->info.cmds_len[CMD_CODE_SLEEP_IN]);
+	mutex_unlock(&panel_lock);
+
+	DRM_ERROR("%s() disable panel because panic event\n", __func__);
+
+	return 0;
+}
+
+static struct notifier_block sprd_panel_panic_event_nb = {
+	.notifier_call = sprd_panel_panic_event,
+	.priority = 128,
+};
 
 static int sprd_panel_probe(struct mipi_dsi_device *slave)
 {
@@ -1333,13 +1763,18 @@ static int sprd_panel_probe(struct mipi_dsi_device *slave)
 	 * callback function. But the dsi encoder will not call
 	 * drm_panel_enable() the first time in encoder_enable().
 	 */
+	/*Tab A8 code for AX6300DEV-875 by fengzhigang at 20210926 start*/
 	if (panel->info.esd_conf.esd_check_en) {
+	/*Tab A8 code for AX6300DEV-875 by fengzhigang at 20210926 end*/
 		schedule_delayed_work(&panel->esd_work,
 				      msecs_to_jiffies(2000));
 		panel->esd_work_pending = true;
 	}
 
 	panel->is_enabled = true;
+
+	panel->panic_nb = sprd_panel_panic_event_nb;
+	atomic_notifier_chain_register(&panic_notifier_list, &panel->panic_nb);
 
 	DRM_INFO("panel driver probe success\n");
 
@@ -1355,7 +1790,9 @@ static int sprd_panel_remove(struct mipi_dsi_device *slave)
 
 	sprd_panel_disable(&panel->base);
 	sprd_panel_unprepare(&panel->base);
-
+	/*Tab A8 code for AX6300DEV-875 by fengzhigang at 20210926 start*/
+	kfree(panel->info.esd_conf.val_len_array);
+	/*Tab A8 code for AX6300DEV-875 by fengzhigang at 20210926 end*/
 	ret = mipi_dsi_detach(slave);
 	if (ret < 0)
 		DRM_ERROR("failed to detach from DSI host: %d\n", ret);
@@ -1365,6 +1802,39 @@ static int sprd_panel_remove(struct mipi_dsi_device *slave)
 
 	return 0;
 }
+
+/*Tab A8 code for AX6300DEV-1875 by hehaoran at 20211018 start*/
+/**
+*Name：sprd_panel_shutdown
+*Author：hehaoran
+*Date�?021.10.18
+*Param：struct mipi_dsi_device *slave
+*Return：NA
+*Purpose：change tp_gesture make vsp and vsn  async off
+*/
+static void sprd_panel_shutdown(struct mipi_dsi_device *slave)
+{
+	/*Tab A8 code for AX6300DEV-787 by fengzhigang at 20211020 start*/
+	struct sprd_panel *panel = mipi_dsi_get_drvdata(slave);
+	int rc = 0;
+	u32 val = 0;
+
+	DRM_INFO("%s()\n", __func__);
+	/*Tab A8 code for P211028-05262 by fengzhigang at 20211107 start*/
+	panel->info.deep_sleep_flag = 0;
+	/*Tab A8 code for P211028-05262 by fengzhigang at 20211107 end*/
+	tp_gesture = 0;
+
+	rc = of_property_read_u32(panel->info.of_node, "sprd,reset-force-pull-low", &val);
+	if (!rc) {
+		panel->info.reset_force_pull_low = val;
+	} else {
+		panel->info.reset_force_pull_low = 0;
+		DRM_ERROR("can't find sprd,reset-force-pull-low  property\n");
+	}
+	/*Tab A8 code for AX6300DEV-787 by fengzhigang at 20211020 end*/
+}
+/*Tab A8 code for AX6300DEV-1875 by hehaoran at 20211018 end*/
 
 static const struct of_device_id panel_of_match[] = {
 	{ .compatible = "sprd,generic-mipi-panel", },
@@ -1379,6 +1849,9 @@ static struct mipi_dsi_driver sprd_panel_driver = {
 	},
 	.probe = sprd_panel_probe,
 	.remove = sprd_panel_remove,
+	/*Tab A8 code for AX6300DEV-1875 by hehaoran at 20211018 start*/
+	.shutdown = sprd_panel_shutdown,
+	/*Tab A8 code for AX6300DEV-1875 by hehaoran at 20211018 end*/
 };
 module_mipi_dsi_driver(sprd_panel_driver);
 
