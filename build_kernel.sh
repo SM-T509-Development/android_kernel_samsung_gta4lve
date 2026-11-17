@@ -4,18 +4,21 @@ set -e
 
 clear
 
-export CROSS_COMPILE=$(pwd)/toolchain/gcc/linux-x86/aarch64/aarch64-linux-android-4.9/bin/aarch64-linux-android-
-export ARCH=arm64
-export CLANG_TOOL_PATH=$(pwd)/toolchain/clang/host/linux-x86/clang-r383902/bin/
+export CLANG_TOOL_PATH=$(pwd)/toolchain/clang/host/linux-x86/clang-r510928/bin
 export PATH=${CLANG_TOOL_PATH}:${PATH//"${CLANG_TOOL_PATH}:"}
+export ARCH=arm64
+export CROSS_COMPILE=aarch64-linux-gnu-
+export CLANG_TRIPLE=aarch64-linux-gnu-
 
 export BSP_BUILD_FAMILY=sharkl5Pro
 export DTC_OVERLAY_TEST_EXT=$(pwd)/tools/mkdtimg/ufdt_apply_overlay
 export DTC_OVERLAY_VTS_EXT=$(pwd)/tools/mkdtimg/ufdt_verify_overlay_host
 export BSP_BUILD_ANDROID_OS=y
 
-make -C $(pwd) O=$(pwd)/out BSP_BUILD_DT_OVERLAY=y CC=clang LD=ld.lld ARCH=arm64 CLANG_TRIPLE=aarch64-linux-gnu- gta4lve_eur_open_defconfig
-make -C $(pwd) O=$(pwd)/out BSP_BUILD_DT_OVERLAY=y CC=clang LD=ld.lld ARCH=arm64 CLANG_TRIPLE=aarch64-linux-gnu- -j"$(nproc)"
+MAKE_ARGS=( -C "$(pwd)" O="$(pwd)/out" ARCH=arm64 BSP_BUILD_DT_OVERLAY=y CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump READELF=llvm-readelf STRIP=llvm-strip CLANG_TRIPLE=aarch64-linux-gnu- )
+
+make "${MAKE_ARGS[@]}" gta4lve_eur_open_defconfig
+make "${MAKE_ARGS[@]}" -j"$(nproc)"
 
 # auto zip flashable file for boot Image and ko files
 BUILD_TIME=$(date +%Y%m%d_%H%M%S)
